@@ -6,19 +6,16 @@ from pathlib import Path
 import sys
 import tempfile
 
-from .agent import Agent, AgentError, BASH, INSTRUCTIONS
+from .agent import Agent, AgentError, BASH, INSTRUCTIONS, TurnLimit
 from .api import ApiError, Responses
 from .credentials import load_key, save_key
+from .session import Session
 from .shell import Shell
-
-
-def display(text):
-    """Prevent commands and assistant messages from controlling the terminal."""
-    return "".join(ch if ch.isprintable() or ch == "\n" else ascii(ch)[1:-1] for ch in text)
+from .terminal import Editor, answer, command_line, display, info
 
 
 def authorize(command, ask):
-    print("\n  │ " + display(command).replace("\n", "\n  │ "), file=sys.stderr, flush=True)
+    command_line(command, ask)
     if not ask:
         return True
     if not sys.stdin.isatty() or not sys.stderr.isatty():
@@ -31,12 +28,21 @@ def main():
     parser = argparse.ArgumentParser(prog="koji-code", description="One coding agent. One Bash tool.")
     parser.add_argument("--ask", action="store_true",
                         help="confirm each Bash command (default: run automatically as your user)")
+
+    def turns(target, default):
+        target.add_argument("--max-turns", type=int, default=default, choices=range(1, 1001),
+                            metavar="1-1000", help="model requests per task or continuation (default unlimited)")
+
+    turns(parser, None)
     sub = parser.add_subparsers(dest="action")
     sub.add_parser("auth", help="save an API key using a hidden prompt")
+    resume = sub.add_parser("resume", help="continue the latest session in this directory")
+    turns(resume, argparse.SUPPRESS)
+    resume.add_argument("--from-file", type=Path, help="start from trusted handoff notes instead of a saved transcript")
     sub.add_parser("doctor", help="check local settings without an API request")
     run = sub.add_parser("run", help="work on a single task")
     run.add_argument("task")
-    run.add_argument("--max-turns", type=int, default=12, choices=range(1, 101), metavar="1-100")
+    turns(run, argparse.SUPPRESS)
     args = parser.parse_args()
     os.umask(0o077)
     try:
@@ -54,33 +60,85 @@ def main():
         key = load_key()
         api = Responses(key)
         cwd = Path.cwd()
+
         def approve(command):
             return authorize(command, args.ask)
 
-        policy = "ask before Bash" if args.ask else "Bash auto-approved"
-        print(f"koji-code · {api.model} · {policy} · {display(str(cwd))}", file=sys.stderr)
         with tempfile.TemporaryDirectory(prefix="koji-") as tmp:
             shell = Shell(cwd, Path(tmp))
-            agent = Agent(api, shell, approve, lambda text: print(display(text), flush=True),
-                          max_turns=getattr(args, "max_turns", 12))
+            agent = Agent(api, shell, approve, answer, args.max_turns)
+            resuming = args.action == "resume"
+            handoff = resuming and args.from_file
+            session = Session(cwd, key, resuming and not handoff)
+            agent.checkpoint = lambda status: session.save(agent, status, ask=args.ask)
+            initial = None
+            if resuming:
+                args.action = None
+                if handoff:
+                    initial = handoff.read_text(encoding="utf-8").strip()
+                    if not initial:
+                        raise AgentError("Empty handoff file.")
+                    info("Starting from handoff notes. The original transcript is unavailable.")
+                else:
+                    status = session.restore(agent)
+                    args.ask = args.ask or session.ask
+                    info(f"Restored {len(agent.history)} items · {status}")
+                    if status == "executing":
+                        args.ask = True
+                        info("Last command outcome unknown. Verify changes before proceeding. --ask enabled.")
+                    if status != "complete":
+                        initial = "/continue"
+            policy = "ask before Bash" if args.ask else "Bash auto-approved"
+            info(f"koji-code · {api.model} · {policy} · {display(str(cwd))}")
+            commands = ["/continue", "/paste", "/clear", "/usage", "/exit", "/help"]
+            editor = Editor(commands) if not args.action else None
+            if editor and editor.readline:
+                for item in agent.history:
+                    if item.get("role") == "user":
+                        editor.readline.add_history(item["content"])
+                info("↑↓ history · Tab commands · /paste multiline · /help")
             try:
                 while True:
-                    if args.action == "run":
+                    if initial is not None:
+                        task, initial = initial, None
+                    elif args.action:
                         task = args.task.strip()
                     else:
-                        print("\nkoji › ", end="", file=sys.stderr, flush=True)
-                        task = input().strip()
+                        try:
+                            task = editor.read()
+                        except EOFError:
+                            break
+                        if task == "/usage":
+                            info(f"{agent.usage['input_tokens']:,} input · {agent.usage['output_tokens']:,} output tokens")
+                            continue
+                        if task == "/help":
+                            info("  ".join(commands))
+                            continue
                         if task == "/exit":
                             break
                         if task == "/clear":
                             agent.history.clear()
-                            print("Conversation cleared. Session files remain until exit.", file=sys.stderr)
+                            editor.clear()
+                            session.path.unlink(missing_ok=True)
+                            info("Conversation and checkpoint cleared. Scratch remains until exit.")
                             continue
                         if not task:
                             continue
+                    if not args.action and task == "/continue":
+                        if not agent.history:
+                            print("No task to continue.", file=sys.stderr)
+                            continue
+                        task = ("Continue the task from the saved conversation. Check changes before repeating "
+                                "actions. Temporary scratch files may have expired.")
                     if not task:
                         raise AgentError("Provide a non-empty task.")
-                    agent.ask(task)
+                    try:
+                        agent.ask(task)
+                    except TurnLimit as exc:
+                        info(f"{exc} Checkpoint saved. Use /continue or ./koji-code resume.")
+                        if args.action:
+                            return 2
+                        continue
                     if args.action == "run":
                         break
             finally:
@@ -91,5 +149,5 @@ def main():
         print("koji-code · " + display(str(exc)), file=sys.stderr)
         return 1
     except (KeyboardInterrupt, EOFError):
-        print("\nStopped.", file=sys.stderr)
+        print("\nStopped. Use ./koji-code resume for saved conversations.", file=sys.stderr)
         return 130

@@ -2,6 +2,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import os
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -9,6 +10,13 @@ from koji.cli import main, display
 
 
 class CLITest(unittest.TestCase):
+    def setUp(self):
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        env = patch.dict(os.environ, XDG_STATE_HOME=state.name)
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_doctor_offline(self):
         out = io.StringIO()
         with patch.dict(os.environ, OPENAI_API_KEY="example-private"), patch.object(sys, "argv", ["koji-code", "doctor"]), redirect_stdout(out):

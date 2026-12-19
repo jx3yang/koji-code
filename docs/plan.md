@@ -22,9 +22,9 @@ Use three reproducible fixtures. Locate and fix a failing test, summarize a nois
 
 Run the same fixtures before and after prompt changes. Keep model and task settings fixed. Accept context savings only when the checks still pass. Use aggregate counts for reports and keep raw transcripts private.
 
-## 3. Add recovery only where needed
+## 3. Verify recovery and measure replay
 
-Use traces to identify repeated reads and expensive replay. Test selective retrieval from scratch before adding summarization. If runs need resume, checkpoint completed actions, open questions and verification evidence. Interrupt immediately after an edit and verify that resuming does not repeat it. Require a fresh approval whenever execution is uncertain.
+Use traces to identify repeated reads and expensive replay. Test selective retrieval from scratch before adding summarization. Check unlimited runs past the former 12-request cap, optional pauses, workspace isolation, usage totals and restored approval policy. Interrupt immediately after an edit and verify that resuming does not repeat it. Require a fresh approval whenever execution is uncertain.
 
 ## 4. Explore parallel CLI workers
 

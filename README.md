@@ -23,7 +23,21 @@ cd ~/Projects/llama.cpp
 ~/Projects/koji-code/koji-code
 ```
 
-Type a task and press Enter. Use `/clear` to clear conversation history and `/exit` to quit. For one task with fewer API requests, use `koji-code run --max-turns 4 "your task"` with the executable on your PATH. The default limit is 12 requests per task. A turn limit does not impose a dollar cap.
+## Terminal and recovery
+
+Edit your prompt with the arrow keys and recall prompts with ↑ and ↓. Tab completes slash commands. Bracketed paste keeps multiple lines together in compatible terminals. Use `/paste` followed by text and a final `/end` line for explicit multiline input. `/usage` displays token totals. `/exit` leaves a checkpoint and `/clear` removes the current conversation and its checkpoint.
+
+**There is no request limit by default.** Each step can consume more API credits. Ctrl-C stops the process. Set an optional limit with `./koji-code --max-turns 20` or `./koji-code run --max-turns 20 "your task"`. Reaching that limit leaves the last command unexecuted. Interactive mode accepts `/continue` and single-task mode exits with code 2. A request limit is not a dollar cap.
+
+Run the following from the same working directory to resume the most recently saved conversation.
+
+```bash
+./koji-code resume
+```
+
+Interrupted tasks continue immediately and may incur API charges. Completed sessions open for a follow-up. To import trusted task notes from before checkpointing was available, use `./koji-code resume --from-file ./notes.md`. This sends the notes as a new prompt. Check the notes before running them with automatic Bash execution.
+
+Ordinary interactive and `run` conversations are saved as private plaintext JSON under `~/.local/state/koji-code/` or `$XDG_STATE_HOME/koji-code/`. They include prompts, tool results and usage totals. Checkpoints persist until removed. Scratch files expire on exit. Verify the workspace when resuming a task interrupted during a command. Koji enables `--ask` for uncertain outcomes.
 
 ## What runs
 
@@ -31,7 +45,7 @@ Type a task and press Enter. Use `/clear` to clear conversation history and `/ex
 - Bash runs as your user with filesystem and network access. **There is no OS sandbox.** Check scripts, file paths and output before approving. A command can still read secrets from disk. Use an isolated account or container for untrusted code.
 - Each command starts in your launch directory with a small environment, closed stdin and a 120-second timeout. Scripts in `$KOJI_TMP` persist between commands until session exit. Workspace edits persist after exit.
 - Command output goes to the API. Koji sends up to 8 KiB of merged output per call and keeps larger logs in scratch for selective reads. Disk use is not capped. The exact API key is checked before sending, but other secrets are not automatically filtered.
-- The conversation stays in process memory and is replayed with `store: false`. This does not guarantee zero provider retention. Usage totals include replayed tokens reported by completed responses.
+- The conversation is replayed with `store: false`. This does not guarantee zero provider retention. Usage totals include replayed tokens reported by completed responses.
 
 ## Develop
 
