@@ -1,0 +1,9 @@
+#!/usr/bin/env -S python3 -I
+"""Run the checkout from any working directory, without installation."""
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from koji.cli import main
+
+raise SystemExit(main())

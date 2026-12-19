@@ -1,0 +1,33 @@
+# Delivery plan
+
+Build the smallest complete coding loop first. Each stage has an observable exit condition. The later stages are proposals.
+
+## 1. Prove the loop offline
+
+- Drive the agent with a scripted Responses client. Inspect every outbound request for exactly one tool named `bash`, the selected model and `store: false`.
+- Simulate an approved call, a refused command, an error and a final answer. Verify call IDs, replay order, usage totals and termination. Refusal must leave the workspace unchanged.
+- Exercise the runner in a disposable workspace. Verify a helper survives between commands in the same run, long output stays within its return budget, a timed-out command stops, and the API key is absent from the child environment.
+- Run the suite without a network connection or real credentials. Keep any paid smoke test separate and opt-in.
+
+## 2. Measure context efficiency
+
+Use three reproducible fixtures. Locate and fix a failing test, summarize a noisy log, and make a multi-file change with a regression check. Start each run from a clean copy. Give the agent the goal and acceptance criteria while leaving its choice of commands open.
+
+| Measure | How to check |
+| --- | --- |
+| Fixed overhead | Record UTF-8 bytes of instructions and tool definitions. A larger workspace must not increase this baseline. |
+| Context growth | Record input tokens per request, total output tokens and returned tool bytes. Keep byte and token counts separate. |
+| Task quality | Run independent checks against the resulting files and compare the answer with observed evidence. |
+| Operator effort | Count approvals, refusals, interventions and elapsed time. |
+
+Run the same fixtures before and after prompt changes. Keep model and task settings fixed. Accept context savings only when the checks still pass. Use aggregate counts for reports and keep raw transcripts private.
+
+## 3. Add recovery only where needed
+
+Use traces to identify repeated reads and expensive replay. Test selective retrieval from scratch before adding summarization. If runs need resume, checkpoint completed actions, open questions and verification evidence. Interrupt immediately after an edit and verify that resuming does not repeat it. Require a fresh approval whenever execution is uncertain.
+
+## 4. Explore parallel CLI workers
+
+Start with independent, read-only investigations in separate processes. Each worker receives a narrow question, its own conversation and scratch directory, and returns a short result with evidence. Keep worker creation behind an explicit operator decision. Enforce shared concurrency and usage limits, route approvals to the operator, and propagate cancellation. Use isolated worktrees before allowing parallel edits.
+
+Compare one worker with two on the same task. Require lower elapsed time, correct merged results, bounded usage and no orphan processes. The model-facing schema must still contain exactly one Bash tool.
