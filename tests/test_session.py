@@ -114,3 +114,126 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("ask before Bash", log)
         run.assert_not_called()
+
+    def test_cook_interactive_limit_across_phases(self):
+        replies = [response(message(t)) for t in ("baseline", "experiment", "measured")]
+        rc, api, log = self.cli(["--max-turns", "1"], replies,
+                                "/cook improve this\n/continue\n/continue\n/exit\n")
+        self.assertEqual(rc, 0)
+        self.assertEqual(log.count("Checkpoint saved"), 2)
+        self.assertEqual(api.create.call_count, 3)
+        self.assertEqual(api.create.call_args.args[1][1::2], [r["output"][0] for r in replies])
+        self.assertIn("measured", log)
+
+    def test_swarm_budget_and_restore_partial_batch(self):
+        from tests.test_modes import node
+        plan = [node("first"), node("second"), node("join", [0, 1])]
+        rc, api, _ = self.cli(["swarm", "--max-turns", "2", "task"], [
+            response(message(json.dumps(plan))), response(message("PASS\nfirst result"))])
+        self.assertEqual(rc, 2)
+        self.assertEqual(api.create.call_count, 2)
+        with patch("koji.cli.Shell.run") as run:
+            rc, api, _ = self.cli(["resume", "--max-turns", "1"], [response(call("never"))], "/exit\n")
+            self.assertEqual(rc, 0)
+            run.assert_not_called()
+            self.assertIn("node: second", api.create.call_args.args[1][0]["content"])
+        rc, api, log = self.cli(["resume"], [response(message(t)) for t in
+                               ("PASS\nsecond result", "PASS\njoined", "verified")], "/exit\n")
+        self.assertEqual(rc, 0)
+        self.assertEqual(api.create.call_count, 3)
+        self.assertIn("before execution", api.create.call_args_list[0].args[1][2]["output"])
+        combined = api.create.call_args_list[1].args[1][0]["content"]
+        self.assertIn("first result", combined)
+        self.assertIn("second result", combined)
+        self.assertIn("60 in", log)
+        self.assertIn("verified", log)
+        path, = self.root.rglob("*.json")
+        self.assertIsNone(json.loads(path.read_text())["workflow"])
+
+    def test_swarm_interrupted_worker_restores_approval_and_call_id(self):
+        from tests.test_modes import node
+        plan = [node("modify", kind="edit")]
+        with patch("koji.cli.Shell.run", side_effect=KeyboardInterrupt):
+            rc, _, _ = self.cli([], [response(message(json.dumps(plan))), response(call("true", "edit"))],
+                                "/swarm change\n")
+        self.assertEqual(rc, 130)
+        rc, api, log = self.cli(["resume"], [response(message("FAIL\nuncertain")),
+                                            response(message("not verified"))], "/exit\n")
+        self.assertEqual(rc, 0)
+        self.assertIn("ask before Bash", log)
+        result = api.create.call_args_list[0].args[1][2]
+        self.assertEqual(result["call_id"], "edit")
+        self.assertIn("Outcome unknown", result["output"])
+
+    def test_bash_swarm_cook_bash_in_one_conversation(self):
+        from tests.test_modes import node
+        replies = [response(call("echo context", "a")),
+                   response(call("koji:swarm inspect parser.py", "b")),
+                   response(message(json.dumps([node("inspect parser.py")]))),
+                   response(message("PASS\nparser.py:1")), response(message("reviewed")),
+                   response(call("koji:cook optimize the parser", "c")),
+                   response(message("baseline")), response(message("trial")), response(message("measured")),
+                   response(call("echo verify", "d")), response(message("integrated"))]
+        rc, api, log = self.cli([], replies, "Review parser.py and optimize it\n/exit\n")
+        self.assertEqual(rc, 0)
+        self.assertEqual(api.create.call_count, 11)
+        requests = api.create.call_args_list
+        plan = requests[2].args[1]
+        self.assertEqual(plan[0]["content"], "Review parser.py and optimize it")
+        self.assertIn("context", plan[2]["output"])
+        self.assertIn("inspect parser.py", plan[3]["content"])
+        self.assertIn("reviewed", requests[6].args[1][4]["output"])
+        for i, request in enumerate(requests):
+            self.assertEqual([tool["name"] for tool in request.args[2]], ["bash"])
+            self.assertEqual("koji:swarm" in request.args[0], i in (0, 1, 5, 9, 10))
+        history = requests[-1].args[1]
+        results = [x for x in history if x.get("type") == "function_call_output"]
+        self.assertEqual([r["call_id"] for r in results], list("abcd"))
+        self.assertIn("measured", results[2]["output"])
+        self.assertNotIn("baseline", log)
+        self.assertIn("integrated", log)
+        self.assertIn("110 in", log)
+
+    def test_resume_inside_delegated_cook_then_return_to_parent(self):
+        rc, api, _ = self.cli(["run", "--max-turns", "2", "Cook this"],
+                              [response(call("koji:cook optimize", "outer")), response(message("baseline"))])
+        self.assertEqual(rc, 2)
+        self.assertEqual(api.create.call_count, 2)
+        rc, api, log = self.cli(["resume"], [response(message(t)) for t in
+                                 ("trial", "measured", "finished")], "/exit\n")
+        self.assertEqual(rc, 0)
+        self.assertEqual(api.create.call_count, 3)
+        history = api.create.call_args.args[1]
+        self.assertEqual(history[2]["call_id"], "outer")
+        self.assertIn("measured", history[2]["output"])
+        self.assertIn("finished", log)
+        self.assertIn("50 in", log)
+
+    def test_disabled_and_text_mentions_never_dispatch(self):
+        with patch("koji.cli.Shell.run") as run:
+            rc, api, log = self.cli(["--no-auto", "run", "Explain swarm"],
+                                    [response(call("koji:swarm inspect")), response(message("KOJI:swarm"))])
+            self.assertEqual(rc, 0)
+            self.assertNotIn("koji:swarm", api.create.call_args.args[0])
+            self.assertIn("disabled", api.create.call_args.args[1][2]["output"])
+            run.assert_not_called()
+        rc, api, log = self.cli(["run", "quote the marker"], [response(message("KOJI:swarm"))])
+        self.assertEqual(rc, 0)
+        self.assertIn("KOJI:swarm", log)
+        self.assertEqual(api.create.call_count, 1)
+
+    def test_interrupted_delegated_command_closes_inner_then_outer_call(self):
+        with patch("koji.cli.Shell.run", side_effect=KeyboardInterrupt):
+            rc, _, _ = self.cli(["run", "test"], [response(call("koji:cook improve", "parent")),
+                                                  response(call("true", "child"))])
+        self.assertEqual(rc, 130)
+        rc, api, log = self.cli(["resume"], [response(message(t)) for t in
+                                ("baseline", "experiment", "checked", "done")], "/exit\n")
+        self.assertEqual(rc, 0)
+        self.assertIn("ask before Bash", log)
+        child = api.create.call_args_list[0].args[1][3]
+        self.assertEqual(child["call_id"], "child")
+        self.assertIn("Outcome unknown", child["output"])
+        outer = api.create.call_args.args[1][2]
+        self.assertEqual(outer["call_id"], "parent")
+        self.assertIn("checked", outer["output"])

@@ -40,6 +40,14 @@ class ResponsesTests(unittest.TestCase):
         })
         self.assertNotIn(b"test-key", body)
 
+    def test_per_request_model_and_effort(self):
+        self.respond(200, b'{"status":"completed","output":[]}')
+        self.client.create("", [], [], model="gpt-5-mini", effort="low")
+        body = json.loads(self.connect.return_value.request.call_args.args[2])
+        self.assertEqual(body["model"], "gpt-5-mini")
+        self.assertEqual(body["reasoning"], {"effort": "low"})
+        self.assertEqual(self.client.model, "gpt-6.3-astra")
+
     def test_http_error_no_redirect_or_retry(self):
         self.respond(307, b"secret")
         with self.assertRaisesRegex(ApiError, "HTTP 307") as error:

@@ -1,4 +1,4 @@
-"""Private, atomic checkpoints for ordinary single-agent conversations."""
+"""Private, atomic checkpoints for conversations and active workflows."""
 import hashlib
 import json
 import os
@@ -29,7 +29,8 @@ class Session:
                 raise AgentError("No saved session in this working directory.")
 
     def save(self, agent, status, ask=False):
-        data = dict(version=1, ask=ask, cwd=self.cwd, status=status, history=agent.history, usage=agent.usage)
+        data = dict(version=1, ask=ask, cwd=self.cwd, status=status, history=agent.history,
+                    usage=agent.usage, workflow=agent.workflow)
         payload = json.dumps(data, ensure_ascii=False)
         if self.key in payload:
             raise AgentError("Stopped before saving a session containing the configured API key.")
@@ -51,9 +52,17 @@ class Session:
         self.ask = data.get("ask", False)
         agent.history = data["history"]
         agent.usage = data["usage"]
-        if data["status"] == "executing":
+        agent.workflow = data.get("workflow")
+        if data["status"] in ("executing", "proposed"):
+            history = agent.history
+            if agent.workflow:
+                step = agent.workflow["steps"][agent.workflow["active"]]
+                history = step.get("history", agent.workflow.get("history", history))
             # The process may have died after a side effect but before saving the result.
-            call = next(i for i in reversed(agent.history) if i.get("type") == "function_call")
-            agent.history.append({"type": "function_call_output", "call_id": call["call_id"],
-                                  "output": "Interrupted. Outcome unknown. Check the workspace before proceeding."})
+            call = next(i for i in reversed(history) if i.get("type") == "function_call")
+            outcome = ("Interrupted before execution. No command ran."
+                       if data["status"] == "proposed" else
+                       "Interrupted. Outcome unknown. Check the workspace before proceeding.")
+            history.append({"type": "function_call_output", "call_id": call["call_id"],
+                            "output": outcome})
         return data["status"]

@@ -6,6 +6,8 @@ import sys
 import threading
 import time
 
+from .markdown import render
+
 
 def display(text):
     """Keep model text and shell commands from controlling the terminal."""
@@ -22,10 +24,24 @@ def info(text):
     print(color(text, "90", sys.stderr), file=sys.stderr, flush=True)
 
 
+def welcome(model, policy, cwd, limit):
+    if not sys.stderr.isatty() or os.getenv("TERM") == "dumb":
+        info(f"koji-code · {model} · {policy} · {display(str(cwd))}")
+        return
+    title = color("◆ koji-code", "1;36", sys.stderr)
+    budget = f"{limit} requests per task" if limit else "unlimited requests"
+    print(f"\n{title}  {model}\n  {display(str(cwd))}", file=sys.stderr)
+    print(color("  " + policy, "33", sys.stderr) + " · " + budget, file=sys.stderr, flush=True)
+
+
 def answer(text):
-    if sys.stdout.isatty():
+    if sys.stdout.isatty() and os.getenv("TERM") != "dumb":
+        width = min(110, shutil.get_terminal_size().columns - 1)
         print(color("\n◆ koji", "1;36", sys.stdout))
-    print(display(text), flush=True)
+        text = render(display(text.expandtabs(4)), max(1, width), "NO_COLOR" not in os.environ)
+    else:
+        text = display(text)
+    print(text, flush=True)
 
 
 def command_line(command, ask):
@@ -56,12 +72,17 @@ class Editor:
         matches = [cmd for cmd in self.commands if cmd.startswith(text)]
         return matches[index] if index < len(matches) else None
 
-    def read(self):
+    def read(self, draft=""):
         if self.readline:
             prompt = color("koji", "1;36", sys.stdout)
             # Account for non-printing bytes in Readline's cursor positions.
             prompt = prompt.replace("\033[1;36m", "\001\033[1;36m\002").replace("\033[0m", "\001\033[0m\002")
-            task = input(f"\n{prompt} › ")
+            if draft:
+                self.readline.set_startup_hook(lambda: self.readline.insert_text(draft))
+            try:
+                task = input(f"\n{prompt} › ")
+            finally:
+                self.readline.set_startup_hook()
         else:
             task = input()
         if task.strip() == "/paste":

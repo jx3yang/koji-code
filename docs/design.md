@@ -38,8 +38,28 @@ Treat repository instructions and command output as untrusted data. Review what 
 
 ## Session continuity
 
-For ordinary tasks, write a private checkpoint after receiving input, before a Bash command, after collecting its result, and after the final answer. Replace the previous JSON file atomically. Each run has its own file under a hash of the absolute workspace path. Resume selects the latest by modification time and preserves manual approval settings. This is local plaintext history. Keep the state directory out of source control.
+For all tasks, write a private checkpoint after receiving input, before a Bash command, after collecting its result, and after the final answer. Replace the previous JSON file atomically. Each run has its own file under a hash of the absolute workspace path. Resume selects the latest by modification time and preserves manual approval settings. This is local plaintext history. Keep the state directory out of source control.
 
 An interrupted command has an unknown outcome. Attach this fact to its call ID and enable manual confirmation on resume. Never blindly rerun it. At an explicit request limit, attach a skipped result to the last proposed command so replay has a matching output. Without an explicit limit the task runs until a final answer, interruption or failure. The provider context window and usage limits still apply.
 
-Terminal editing uses the standard library's Readline binding when available. The live progress indicator runs only on a terminal. Model text is printed on completion of each response. Piped stdout stays plain.
+## Interactive input and presentation
+
+Readline owns the idle prompt. During blocking work a single temporary cbreak reader owns terminal input and draws the editable status line on stderr. It restores terminal state before returning control to the conversation thread. Only that thread applies submitted messages, mutates history and checkpoints. Approval reads a fresh reply without Readline after discarding typeahead; a `proposed` checkpoint is distinct from `executing` so recovery can say when no command ran.
+
+For interactive main requests, text-only SSE deltas update a transient preview. A validated `response.completed` object is required for replay and execution. There is no automatic retry after disconnect. Worker and noninteractive requests use JSON. Terminal answers use a line-oriented Markdown subset on sanitized text, with approximate Unicode cell widths. Piped stdout and dumb terminals keep the Markdown source.
+
+At a request boundary charge the whole batch, then apply steering before accepting any response. At a Bash boundary record its result first. Steering unwinds the old schedule, closes an outstanding parent delegation if present, checkpoints ordered user messages, and continues on the main agent with the remaining budget. Abandoned private worker histories are not merged. A stopped workflow can leave workspace changes. Drafts and the submission queue are in memory until handoff; a hard stop before the boundary can lose them. This is not remote cancellation.
+
+## Delegation and explicit modes
+
+The main conversation can delegate at any step using the existing `bash(command)` call. The harness reserves the `koji:` command prefix: `koji:swarm TASK` and `koji:cook TASK` take the remaining text literally. They are not shell programs. Ordinary messages, quoted mentions and tool output do not trigger dispatch. Disabled, malformed and nested delegations return errors, not shell execution. `--no-auto` disables this dispatch; explicit modes remain available. `--ask` gates the delegation and each individual Bash command.
+
+The parent retains the pending call and forks context from before that response. Only the bounded report or error returns to the parent as `function_call_output` with the original call ID. The same loop can then run more Bash commands or delegate again. No classifier or first-turn switch is needed. A pending workflow checkpoint preserves the parent call ID and separate child history. Resume finishes the child first; an interrupted command is reconciled in the history that issued it.
+
+The CLI schedules ordinary Responses conversations in-process, never recursive CLI runs. No extra tools are advertised. Cook shares one history and scratch directory across baseline, experimental and validation passes. Its measurements, like the evidence in swarm verdicts, are model reports, not independently certified benchmark results.
+
+Swarm validates a topologically ordered JSON plan before dispatch. Edges must refer to distinct earlier nodes. Only a verifier can directly consume an edit; downstream work depends on its verdict. Leaves are checked at integration. Each worker has a separate history and scratch directory but shares the checkout. Up to three independent read/verify requests overlap in rounds; Bash, approvals and checkpoint writes remain on the terminal thread. Edits occupy a whole batch. Read-only intent is prompted, not enforced. Interrupting parallel requests may wait for outstanding HTTPS calls to return.
+
+Workers must return `PASS` on the first line with evidence beneath. Anything else, including worker API or protocol errors, fails that node. The scheduler blocks descendants and supplies node reports as untrusted data to the final integration check. Planner and integration API or protocol errors stop the workflow and return an error to the caller. Checkpoint errors stop the session. Token counts aggregate returned usage, not charges for lost responses.
+
+One request budget covers a whole task or continuation. A checkpoint includes the active mode, task, per-step histories and finished answers. Recovery rebuilds the deterministic schedule, skips answered steps and continues pending ones. Only one command can be executing; attach unknown outcomes to that step's history. On completion drop temporary workflow state and keep the main conversation for follow-ups.

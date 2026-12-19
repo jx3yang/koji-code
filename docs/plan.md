@@ -26,8 +26,14 @@ Run the same fixtures before and after prompt changes. Keep model and task setti
 
 Use traces to identify repeated reads and expensive replay. Test selective retrieval from scratch before adding summarization. Check unlimited runs past the former 12-request cap, optional pauses, workspace isolation, usage totals and restored approval policy. Interrupt immediately after an edit and verify that resuming does not repeat it. Require a fresh approval whenever execution is uncertain.
 
-## 4. Explore parallel CLI workers
+## 4. Check opt-in project modes
 
-Start with independent, read-only investigations in separate processes. Each worker receives a narrow question, its own conversation and scratch directory, and returns a short result with evidence. Keep worker creation behind an explicit operator decision. Enforce shared concurrency and usage limits, route approvals to the operator, and propagate cancellation. Use isolated worktrees before allowing parallel edits.
+Test Bash → Swarm → Cook → Bash in a single conversation. Verify call IDs, bounded reports, inherited context, shared limits, denial, `--no-auto`, failure returns and interrupted inner calls. Ordinary answers need no classifier request. Neither child requests nor message text may trigger delegation.
 
-Compare one worker with two on the same task. Require lower elapsed time, correct merged results, bounded usage and no orphan processes. The model-facing schema must still contain exactly one Bash tool.
+Use scripted responses to verify concurrent independent requests, exclusive edits, serial approvals, scratch separation, tier selection, a single Bash schema and one integration report. Reject malformed graphs before dispatch. Fail a verification gate, a worker request and a malformed verdict; ensure descendants are blocked and independent work finishes. Pause mid-batch and between Cook passes; restore usage, pending call IDs and approvals without repeating completed work.
+
+For Cook, check that the final pass sees the original task, baseline and trial evidence. In opt-in live evaluation, repeat the measurement under identical conditions, verify correctness, and compare actual improvement with the requested target. For qualitative goals check every stated criterion. Do not infer speedups or model reliability from offline fixtures.
+
+## 5. Check the terminal contract offline
+
+Use Linux pseudo-terminals and gated fake responses. Verify preview before completion, live editing, steering before approval, draft handoff, restoration after Ctrl-C and rejection of stale approval input. Check steering during Bash, delegated Cook and parallel Swarm, including budget exhaustion and checkpoint recovery. Simulate failed and truncated SSE; partial output must never authorize an action. Compare styled and unstyled Markdown at narrow widths and verify plain redirected output. Live API behavior and WSL terminal rendering require separate opt-in checks.

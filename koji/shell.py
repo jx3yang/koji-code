@@ -38,6 +38,16 @@ class Shell:
         self.timeout = timeout
         self.max_bytes = max_bytes
 
+    def report(self, text: str) -> dict:
+        """Apply the same preview limit to an in-process command's report."""
+        data = text.encode()
+        if len(data) <= self.max_bytes:
+            return {"output": text}
+        with tempfile.NamedTemporaryFile(dir=self.scratch, prefix="report-", delete=False) as log:
+            log.write(data)
+            preview, _ = _preview(log, self.max_bytes)
+            return {"output": preview, "full_output_path": log.name}
+
     def run(self, command: str) -> dict:
         """Use a new process group and log file for each command."""
         env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "USER") if k in os.environ}
