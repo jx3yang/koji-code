@@ -55,6 +55,21 @@ class SteeringTests(unittest.TestCase):
         self.assertEqual(restored.history[-1]['content'], 'no edits')
         self.assertEqual(len(self.requests), 1)
 
+    def test_compact_command_only_appears_in_live_status(self):
+        command = 'echo hi\x1b[2J\necho more'
+        self.agent.activity.compact = True
+        self.agent.shell.run.return_value = {'exit_code': 0, 'output': 'done'}
+        self.agent.api.create.side_effect = [response(call(command)), response(message('ok'))]
+        composer = self.agent.composer
+        with patch.object(composer, 'progress', wraps=composer.progress) as progress, \
+                patch('sys.stderr', new_callable=io.StringIO) as output:
+            self.agent.ask('start')
+            self.agent.activity.flush()
+        progress.assert_any_call(r'Running $ echo hi\x1b[2J …')
+        self.agent.shell.run.assert_called_once_with(command)
+        self.assertNotIn('echo', output.getvalue())
+        self.assertIn('Ran 1 command', output.getvalue())
+
     def test_during_bash_preserves_result_once(self):
         def command(cmd):
             self.agent.composer._feed(b'now just explain\r')

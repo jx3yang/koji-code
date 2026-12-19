@@ -11,7 +11,7 @@ import unicodedata
 
 from .images import Attachments, prompt_text
 from .markdown import _glyphs, cells, render
-from .terminal import color, display
+from .terminal import _fit, color, display
 
 
 @contextmanager
@@ -85,20 +85,6 @@ def confirm(question):
         return allowed
 
 
-def _fit(text, width, tail=False):
-    """Clip a short viewport without cutting a double-width character in half."""
-    if cells(text) <= width:
-        return text
-    result = []
-    glyphs = _glyphs(text)
-    for ch, size in reversed(list(glyphs)) if tail else glyphs:
-        width -= size
-        if width < 1:
-            break
-        result.append(ch)
-    return '…' + ''.join(reversed(result)) if tail else ''.join(result) + '…'
-
-
 def _insert(left, text):
     """Use the renderer's editing units, even when UTF-8 spans reads."""
     # Letters, numbers and punctuation can't join the preceding character
@@ -122,6 +108,7 @@ class Composer:
         self._notice = None
         self._queue = []
         self.pause = False
+        self._session_fd = None
         self._preview = ""
         self._painted = 0
         self._recall = 0
@@ -242,6 +229,27 @@ class Composer:
         # directly or shared with the approval prompt.
         self._preview = (self._preview + display(delta))[-1024:]
 
+    def clear_frame(self):
+        if self._painted:
+            print(self._erase(), end='', file=sys.stderr, flush=True)
+
+    @contextmanager
+    def session(self):
+        """Hold the keyboard and draft across compact, auto-approved steps."""
+        if self._session_fd is not None:
+            yield self._session_fd
+            return
+        if not (sys.stdin.isatty() and sys.stderr.isatty()) or os.getenv('TERM') == 'dumb':
+            yield None
+            return
+        with _keyboard() as fd:
+            self._session_fd = fd
+            try:
+                yield fd
+            finally:
+                self._session_fd = None
+                self.clear_frame()
+
     def _erase(self):
         prefix = '\r\033[K'
         if self._painted:
@@ -287,13 +295,17 @@ class Composer:
         if size.lines != 1:
             frame += color(_fit(self._notice or state, width), '36', stream) + '\r\n'
             self._painted += 1
+            if self._painted + 1 < size.lines:
+                frame += '\r\n'
+                self._painted += 1
         print(frame + line + '\r\033[%dG' % (cells(prefix + before) + 1), end='', file=stream, flush=True)
 
     def _listen(self, fd, stop, label):
         start = time.monotonic()
-        # Wait for input or the first tick before painting. This avoids
-        # flashing a spinner for short calls and advertising Ctrl-C during
-        # thread startup. Keystrokes still wake the reader immediately.
+        # Replace an existing frame in one write. Delay only the first paint
+        # so short tasks don't flash a spinner.
+        if self._painted:
+            self._draw(label, 0)
         while True:
             ready = select([fd, stop], [], [], .1)[0]
             if fd in ready:
@@ -310,10 +322,10 @@ class Composer:
 
     @contextmanager
     def progress(self, label):
-        if not (sys.stdin.isatty() and sys.stderr.isatty()) or os.getenv('TERM') == 'dumb':
-            yield
-            return
-        with _keyboard() as fd:
+        with self.session() as fd:
+            if fd is None:
+                yield
+                return
             reader, writer = os.pipe()
             try:
                 with ThreadPoolExecutor(max_workers=1) as pool:
@@ -331,4 +343,3 @@ class Composer:
             finally:
                 os.close(reader)
                 self._preview = ''
-                print(self._erase(), end='', file=sys.stderr, flush=True)

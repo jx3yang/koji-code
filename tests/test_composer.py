@@ -17,6 +17,16 @@ SAMPLES = ('Z', '你', 'e\u0301', '👩🏾', '👩\u200d💻', '✈️', '🇯�
 
 
 class ComposerTests(unittest.TestCase):
+    def test_status_prompt_spacing(self):
+        for height, gap in ((24, '\r\n'), (2, '')):
+            composer = Composer()
+            with patch('sys.stderr', new_callable=io.StringIO) as stream, \
+                    patch.object(stream, 'fileno', return_value=2), \
+                    patch('os.get_terminal_size', return_value=os.terminal_size((80, height))):
+                composer._draw('Running', 1)
+                self.assertIn('Running · 1s\r\n' + gap + 'koji › ', stream.getvalue())
+                self.assertEqual(composer._erase().count('\033[A'), 1 + bool(gap))
+
     def test_chunk_boundaries(self):
         composer = Composer()
         data = 'a好c\033[D\x7fb\033[C!\r\033[200~one\r\n二\033[201~'
@@ -146,6 +156,28 @@ print('DRAFT', repr(composer.take_draft()))
         self.until(b'hello!')
         os.write(self.release, b'.')
         self.until(b"DRAFT 'hello!'")
+        self.until(b'RESTORED')
+
+    def test_draft_stays_painted_between_steps(self):
+        self.start('''
+termios.tcsetwinsize(0, (24, 90))
+with composer.session():
+    for label in ('Thinking · step 1', 'Running $ true', 'Thinking · step 2'):
+        with composer.progress(label):
+            block()
+        assert composer._painted == 2
+        assert not termios.tcgetattr(0)[3] & termios.ECHO
+assert not composer._painted
+assert composer.take_draft() == 'draft'
+''')
+        self.until(b'step 1')
+        os.write(self.fd, b'draft')
+        self.until(b'draft')
+        for status in (b'Running $ true', b'step 2'):
+            os.write(self.release, b'.')
+            self.assertNotIn(b'\033[?2004l', self.until(status))
+            self.until('koji › draft'.encode())
+        os.write(self.release, b'.')
         self.until(b'RESTORED')
 
     def test_interrupt_reaches_main_thread(self):

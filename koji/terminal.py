@@ -7,7 +7,21 @@ import threading
 import time
 
 from .images import Attachments
-from .markdown import render
+from .markdown import _glyphs, cells, render
+
+
+def _fit(text, width, tail=False):
+    """Clip a short viewport without cutting a double-width character in half."""
+    if cells(text) <= width:
+        return text
+    result = []
+    glyphs = _glyphs(text)
+    for ch, size in reversed(list(glyphs)) if tail else glyphs:
+        width -= size
+        if width < 1:
+            break
+        result.append(ch)
+    return '…' + ''.join(reversed(result)) if tail else ''.join(result) + '…'
 
 
 def display(text):
@@ -186,7 +200,7 @@ def progress(label):
             elapsed = time.monotonic() - start
             width = shutil.get_terminal_size().columns
             line = f"  {frames[int(elapsed * 8) % len(frames)]} {label} · {elapsed:.0f}s · Ctrl-C stops"
-            print("\r\033[K" + line[:max(0, width-1)], end="", file=sys.stderr, flush=True)
+            print("\r\033[K" + _fit(line, max(1, width-1)), end="", file=sys.stderr, flush=True)
 
     thread = threading.Thread(target=draw, daemon=True)
     thread.start()

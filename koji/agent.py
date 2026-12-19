@@ -114,6 +114,7 @@ class Agent:
                 self.checkpoint("paused")
                 raise Paused("Paused by operator.")
             return
+        self.composer.clear_frame()
         flow = self.workflow
         if flow:
             # Never let other workers proceed against an obsolete plan.
@@ -180,6 +181,8 @@ class Agent:
         # Preserve reasoning and phase metadata exactly for stateless continuation.
         self.history.extend(items)
         if spoken:
+            if self.composer:
+                self.composer.clear_frame()
             self.emit("\n".join(spoken))
         if not calls:
             self.answer = "\n".join(spoken)
@@ -198,6 +201,8 @@ class Agent:
         elif not self.approve(command):
             result = {"error": "User denied this command. Do not retry it."}
         elif mode:
+            if self.composer:
+                self.composer.clear_frame()
             # Fork before the outer response: a child must never replay an open call.
             self.workflow = dict(mode=mode, task=tail[0], steps={}, call_id=call["call_id"],
                                  history=self.history[:-len(items)])
@@ -207,7 +212,11 @@ class Agent:
         else:
             self.checkpoint("executing")
             start = time.monotonic()
-            with self.progress("Running Bash"):
+            label = "Running Bash"
+            if self.activity.compact:
+                first, _, rest = command.strip().partition("\n")
+                label = "Running $ " + display(first) + (" …" if rest else "")
+            with self.progress(label):
                 result = self.shell.run(command)
             self.activity.record(command, result, time.monotonic() - start)
         self.record(call["call_id"], result)
@@ -244,6 +253,13 @@ def request_batch(owner, batch):
 
 def run_group(owner, jobs, *, isolate_errors=False):
     """Overlap requests only. Charge one shared budget in submission order."""
+    if owner.composer and owner.activity.compact:
+        with owner.composer.session():
+            return _run_group(owner, jobs, isolate_errors)
+    return _run_group(owner, jobs, isolate_errors)
+
+
+def _run_group(owner, jobs, isolate_errors):
     pending = [job for job in jobs if job[0].answer is None]
     for agent, prompt, _ in pending:
         if prompt:

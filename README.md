@@ -2,14 +2,18 @@
 
 A small coding agent for Linux and WSL. It gives GPT-6.3 Astra one function, `bash(command)`. When a CLI falls short, the model can propose a short program, run it and discard it at session end. Python 3.11+ and Bash are the only runtime dependencies.
 
+In interactive chat, you can [paste screenshots and steer a running task](#terminal-and-recovery), [resume a saved conversation](#resume), or [delegate work with Swarm and Cook](#project-modes).
+
 ## Start
 
-From this checkout, run the following in a terminal.
+**Koji runs Bash commands as your user without asking by default.** Use `--ask` to review commands and delegations before they run, as in this first task. A request like “do not edit files” is not a permission boundary.
+
+From this checkout, run:
 
 ```bash
 ./koji-code auth
 ./koji-code doctor
-./koji-code run "Check the test suite and explain one gap. Do not edit files."
+./koji-code --ask run "Check the test suite and explain one gap. Do not edit files."
 ```
 
 Paste your OpenAI **API** key at the hidden prompt. The CLI stores it in a plaintext file at `~/.config/koji-code/api_key` with permissions 0600 inside a 0700 directory. Running `auth` again replaces it. An exported `OPENAI_API_KEY` takes precedence. Keep credentials out of the checkout, chat, and command arguments. The CLI does not load .env files.
@@ -49,7 +53,7 @@ Start `./koji-code` (or `./koji-code --ask`) for interactive chat. Answers rende
 
 Screenshot paste supports clipboard PNGs up to 10 MiB each via `wl-paste` (Wayland, package `wl-clipboard`), `xclip` (X11), or Windows PowerShell (WSL). Only this feature needs a clipboard helper. Submitted images go to the API, count toward usage, and persist in plaintext checkpoints for replay. Crop out sensitive information first.
 
-**Steer while Koji works.** Type a correction like `Skip the refactor. Just write a failing test.` and press Enter while the spinner is visible. Koji echoes your correction when it takes effect. You can send multiple corrections or leave an unfinished draft for the next prompt.
+**Steer while Koji works.** Type a correction like `Skip the refactor. Just write a failing test.` and press Enter while the spinner is visible. Koji echoes your correction when it takes effect. You can send multiple corrections or leave an unfinished draft for the next prompt. In the default compact view, your draft stays visible as Koji switches between thinking and running commands.
 
 - During thinking, Enter interrupts the local wait immediately. Koji discards the entire superseded round, checkpoints your messages in order and starts a new request with the updated conversation. It cannot edit a request already sent to the API. Interrupted requests count toward the turn limit and may still be billed even if usage totals are unavailable.
 - During Bash, corrections queue until the command finishes or hits its timeout. Koji records the result first; changes are not rolled back.
@@ -63,6 +67,8 @@ Edit your prompt with the arrow keys and recall prompts with ↑ and ↓. Tab co
 
 **There is no request limit by default.** Each step can consume more API credits. Ctrl-C stops the process. Set an optional limit with `./koji-code --max-turns 20` or `./koji-code run --max-turns 20 "your task"`. Reaching that limit leaves the last command unexecuted. Interactive mode accepts `/continue` and single-task mode exits with code 2. A request limit is not a dollar cap.
 
+## Resume
+
 Run the following from the same working directory to resume the most recently saved conversation.
 
 ```bash
@@ -75,7 +81,7 @@ All conversations, including active mode steps, are saved as private plaintext J
 
 ## What runs
 
-- Bash commands **run automatically** by default. In a terminal, Koji groups completed commands into a muted count, elapsed time and any failures between answers. Type `/tools` at idle to inspect the last task’s commands and exit statuses locally without rerunning them. This list resets on a new task, continuation, `/clear` or exit. Use `./koji-code --verbose` to see individual previews as they run. Redirected stderr and dumb terminals retain individual previews.
+- Bash commands **run automatically** by default. In a terminal, Koji shows the running command on one temporary status line, then groups completed commands into a muted count, elapsed time and any failures between answers. Type `/tools` at idle to inspect the last task’s commands and exit statuses locally without rerunning them. This list resets on a new task, continuation, `/clear` or exit. Use `./koji-code --verbose` to see individual previews as they run. Redirected stderr and dumb terminals retain individual previews.
 - `--ask` always displays the full command before approval. Use `./koji-code --ask` or `./koji-code --ask run "your task"` to require confirmation for each command. In that mode only `y` or `yes` approves execution. Ctrl-C stops the session.
 - Bash runs as your user with filesystem and network access. **There is no OS sandbox.** Check scripts, file paths and output before approving. A command can still read secrets from disk. Use an isolated account or container for untrusted code.
 - Each command starts in your launch directory with a small environment, closed stdin and a 120-second timeout. Scripts in `$KOJI_TMP` persist between commands until session exit. Workspace edits persist after exit.
