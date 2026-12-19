@@ -27,6 +27,45 @@ class ComposerTests(unittest.TestCase):
                 self.assertIn('Running · 1s\r\n' + gap + 'koji › ', stream.getvalue())
                 self.assertEqual(composer._erase().count('\033[A'), 1 + bool(gap))
 
+    def test_wrapped_cursor_and_resize(self):
+        composer = Composer()
+        text = '1234567你e\u0301👩\u200d💻xyz'
+        composer._feed(text.encode())
+        with patch('sys.stderr', new_callable=io.StringIO) as stream, \
+                patch.object(stream, 'fileno', return_value=2), patch('os.get_terminal_size') as size:
+            size.return_value = os.terminal_size((16, 7))
+            composer._draw('Thinking', 1)
+            self.assertIn('koji › 1234567\r\n你e\u0301👩\u200d💻xyz\r\033[9G', stream.getvalue())
+            composer._feed(b'\x01')  # Home puts the cursor above the second row.
+            composer._draw('Thinking', 1)
+            self.assertTrue(stream.getvalue().endswith('\033[1A\r\033[8G'))
+            size.return_value = os.terminal_size((70, 7))
+            composer._draw('Thinking', 2)
+            self.assertIn('\033[1B\r\033[K', stream.getvalue())
+            self.assertIn('koji › ' + text, stream.getvalue())
+            self.assertEqual(composer.take_draft(), text)
+
+    def test_long_draft_scrolling_keeps_cursor_and_status(self):
+        composer = Composer()
+        text = 'start' + 'x' * 100 + 'finish'
+        composer._feed(text.encode())
+        composer.preview('preview')
+        for height in (1, 2, 4):
+            with patch('sys.stderr', new_callable=io.StringIO) as stream, \
+                    patch.object(stream, 'fileno', return_value=2), \
+                    patch('os.get_terminal_size', return_value=os.terminal_size((18, height))):
+                composer._draw('Thinking', 1)
+                self.assertEqual(composer._painted, height - 1)
+                self.assertIn('finish', stream.getvalue().replace('\r\n', ''))
+                self.assertNotIn('preview', stream.getvalue())
+                composer._feed(b'\x01')
+                composer._draw('Thinking', 1)
+                self.assertIn('koji › start', stream.getvalue())
+                composer._feed(b'\x05')
+                composer._erase()
+        composer._feed(b'\r')
+        self.assertEqual(composer.drain(), [text])
+
     def test_chunk_boundaries(self):
         composer = Composer()
         data = 'a好c\033[D\x7fb\033[C!\r\033[200~one\r\n二\033[201~'
@@ -132,6 +171,24 @@ print('RESTORED')
             self.buffer += data
         seen, _, self.buffer = self.buffer.partition(marker)
         return seen
+
+    def test_wrapped_live_edit_across_rows(self):
+        self.start('''
+termios.tcsetwinsize(0, (8, 16))
+with composer.progress('Thinking'):
+    block()
+print('DRAFT', repr(composer.take_draft()))
+''')
+        self.until(b'Thinking')
+        os.write(self.fd, b'12345678abcdef')
+        before = self.until(b'abcdef')
+        self.assertIn(b'12345678\r\n', before.replace(b'\r\r\n', b'\r\n'))
+        os.write(self.fd, b'\x01!')
+        self.until('koji › !1234567'.encode())
+        self.until(b'\033[1A\r\033[9G')
+        os.write(self.release, b'.')
+        self.until(b"DRAFT '!12345678abcdef'")
+        self.until(b'RESTORED')
 
     def test_live_edit_paste_queue_and_handoff(self):
         self.start('''

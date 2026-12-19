@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import tempfile
 import uuid
@@ -10,23 +11,55 @@ import uuid
 from .agent import AgentError
 
 
+SESSION_ID = re.compile(r"[0-9a-f]{32}")
+
+
 class Session:
-    def __init__(self, cwd, key, resume=False):
-        self.cwd = str(cwd.resolve())
-        self.key = key
+    @staticmethod
+    def folder(cwd):
         root = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state")
         if not root.is_absolute():
             raise AgentError("XDG_STATE_HOME must be absolute.")
-        folder = root / "koji-code" / hashlib.sha256(os.fsencode(self.cwd)).hexdigest()
+        folder = root / "koji-code" / hashlib.sha256(os.fsencode(cwd.resolve())).hexdigest()
         folder.mkdir(parents=True, mode=0o700, exist_ok=True)
         check = folder.lstat()
         if not stat.S_ISDIR(check.st_mode) or check.st_uid != os.getuid() or check.st_mode & 0o077:
             raise AgentError("Expected a private session directory owned by you.")
-        self.path = folder / (uuid.uuid4().hex + ".json")
-        if resume:
-            self.path = max(folder.glob("*.json"), key=lambda p: p.lstat().st_mtime_ns, default=None)
+        return folder
+
+    @staticmethod
+    def saved(cwd):
+        """Newest first. Listing must not open transcripts or follow symlinks."""
+        entries = []
+        for path in Session.folder(cwd).glob("*.json"):
+            if not SESSION_ID.fullmatch(path.stem):
+                continue
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077:
+                entries.append((info.st_mtime_ns, path))
+        return sorted(entries, reverse=True)
+
+    def __init__(self, cwd, key, resume=False, session_id=None):
+        self.cwd = str(cwd.resolve())
+        self.key = key
+        if session_id is not None:
+            if not SESSION_ID.fullmatch(session_id):
+                raise AgentError("Invalid session ID. Use ./koji-code sessions to list IDs.")
+            self.path = self.folder(cwd) / (session_id + ".json")
+            if not self.path.exists():
+                raise AgentError("Session not found in this working directory.")
+        elif resume:
+            # Fail closed on an unsafe latest checkpoint, never silently run an older task.
+            paths = (p for p in self.folder(cwd).glob("*.json") if SESSION_ID.fullmatch(p.stem))
+            self.path = max(paths, key=lambda p: p.lstat().st_mtime_ns, default=None)
             if not self.path:
                 raise AgentError("No saved session in this working directory.")
+        else:
+            self.path = self.folder(cwd) / (uuid.uuid4().hex + ".json")
+
+    @property
+    def id(self):
+        return self.path.stem
 
     def save(self, agent, status, ask=False):
         data = dict(version=1, ask=ask, cwd=self.cwd, status=status, history=agent.history,

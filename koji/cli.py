@@ -47,9 +47,12 @@ def main():
     turns(parser, None)
     sub = parser.add_subparsers(dest="action")
     sub.add_parser("auth", help="save an API key using a hidden prompt")
-    resume = sub.add_parser("resume", help="continue the latest session in this directory")
+    sub.add_parser("sessions", help="list saved session IDs in this directory, newest first")
+    resume = sub.add_parser("resume", help="continue a saved session by ID (default: latest)")
     turns(resume, argparse.SUPPRESS)
-    resume.add_argument("--from-file", type=Path, help="start from trusted handoff notes instead of a saved transcript")
+    source = resume.add_mutually_exclusive_group()
+    source.add_argument("session_id", nargs="?", help="ID from ./koji-code sessions")
+    source.add_argument("--from-file", type=Path, help="start from trusted handoff notes instead of a saved transcript")
     sub.add_parser("doctor", help="check local settings without an API request")
     for name, help_text in [("run", "work on a single task"),
                             ("agent", "give one fresh worker a self-contained task"),
@@ -77,6 +80,14 @@ def main():
             load_key()
             print("API key    configured locally, access untested")
             return 0
+        if args.action == "sessions":
+            saved = Session.saved(Path.cwd())
+            if not saved:
+                info("No saved sessions in this working directory.")
+            for modified, path in saved:
+                stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(modified / 1e9))
+                print(f"{path.stem}  {stamp}")
+            return 0
         key = load_key()
         api = Responses(key)
         cwd = Path.cwd()
@@ -93,7 +104,8 @@ def main():
             agent = Agent(api, shell, approve, emit, args.max_turns)
             resuming = args.action == "resume"
             handoff = resuming and args.from_file
-            session = Session(cwd, key, resuming and not handoff)
+            session = Session(cwd, key, resume=resuming and not handoff,
+                              session_id=args.session_id if resuming else None)
             agent.checkpoint = lambda status: session.save(agent, status, ask=args.ask)
             initial = None
             if resuming:
@@ -112,12 +124,14 @@ def main():
                         info("Last command outcome unknown. Verify changes before proceeding. --ask enabled.")
                     if status != "complete":
                         initial = "/continue"
+            info(f"Session ID: {session.id}")
             agent.activity.compact = (not args.ask and not args.verbose and sys.stderr.isatty()
                                       and os.getenv("TERM") != "dumb")
             actions = "Bash" if args.no_auto else "Bash and delegation"
             policy = f"ask before {actions}" if args.ask else f"{actions} auto-approved"
             welcome(api.model, policy, cwd, args.max_turns)
-            commands = ["/continue", "/image", "/tools", "/paste", "/clear", "/usage", "/exit", "/help"] + ["/" + name for name in MODES]
+            commands = ["/continue", "/image", "/tools", "/paste", "/clear", "/session", "/usage", "/exit", "/help"]
+            commands.extend("/" + name for name in MODES)
             editor = Editor(commands) if not args.action else None
             if editor and editor.readline:
                 for item in agent.history:
@@ -143,6 +157,9 @@ def main():
                         if task == "/tools":
                             agent.activity.show()
                             continue
+                        if task == "/session":
+                            info(f"Session ID: {session.id}")
+                            continue
                         if task == "/usage":
                             info(f"{agent.usage['input_tokens']:,} input · {agent.usage['output_tokens']:,} output tokens")
                             continue
@@ -154,6 +171,7 @@ def main():
                                  "/image        Attach clipboard screenshot (Alt-V or Ctrl-V)\n"
                                  "/tools        Show commands and exit statuses from the last task\n"
                                  "/paste        Multiline input; finish with /end\n"
+                                 "/session      Show the current session ID\n"
                                  "/usage        Show token totals\n"
                                  "/clear        Remove conversation and checkpoint\n"
                                  "/exit         Leave the session")
@@ -169,7 +187,9 @@ def main():
                             editor.clear()
                             agent.activity.clear()
                             session.path.unlink(missing_ok=True)
+                            session = Session(cwd, key)
                             info("Conversation and checkpoint cleared. Scratch remains until exit.")
+                            info(f"Session ID: {session.id}")
                             continue
                         if not task:
                             continue
@@ -220,7 +240,7 @@ def main():
                         explicit = partial(focused, tier=tier) if mode == "agent" else MODES.get(mode)
                         agent.ask(task, modes=None if args.no_auto else MODES, explicit=explicit)
                     except Paused as exc:
-                        info(f"{exc} Checkpoint saved. Use /continue or ./koji-code resume.")
+                        info(f"{exc} Checkpoint saved. Use /continue or ./koji-code resume {session.id}.")
                         if args.action:
                             return 2
                         continue
@@ -233,6 +253,8 @@ def main():
                         tokens = sum(agent.usage.values()) - before
                         info(f"\n  Worked for {elapsed:.1f}s · {tokens:,} tokens")
             finally:
+                if session.path.is_file():
+                    info(f"Resume: ./koji-code resume {session.id}")
                 u = agent.usage
                 print(f"Session tokens · {u['input_tokens']} in · {u['output_tokens']} out", file=sys.stderr)
         return 0

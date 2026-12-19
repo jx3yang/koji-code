@@ -32,6 +32,52 @@ class SessionTests(unittest.TestCase):
             rc = main()
             return rc, client, log.getvalue()
 
+    def test_list_and_resume_older_id_without_crossing_histories(self):
+        rc, _, first = self.cli(['run', 'older private prompt'], [response(message('first'))])
+        self.assertEqual(rc, 0)
+        older, = self.root.rglob('*.json')
+        self.assertIn('Session ID: ' + older.stem, first)
+        self.assertIn('./koji-code resume ' + older.stem, first)
+        os.utime(older, (10, 10))
+        self.cli(['run', 'newer prompt'], [response(message('second'))])
+        newer, = [p for p in self.root.rglob('*.json') if p != older]
+        with patch('koji.cli.load_key', side_effect=AssertionError):
+            rc, _, listing = self.cli(['sessions'], [])
+        self.assertEqual(rc, 0)
+        self.assertEqual([line.split()[0] for line in listing.splitlines()], [newer.stem, older.stem])
+        self.assertNotIn('prompt', listing)
+        rc, api, log = self.cli(['resume', older.stem], [response(message('continued'))],
+                                '/session\nfollow up\n/exit\n')
+        self.assertEqual(rc, 0)
+        self.assertEqual(log.count('Session ID: ' + older.stem), 2)
+        self.assertEqual(api.create.call_args.args[1][0]['content'], 'older private prompt')
+        self.assertIn('follow up', older.read_text())
+        self.assertNotIn('follow up', newer.read_text())
+        self.assertEqual(Session(Path.cwd(), 'fake', resume=True).id, older.stem)
+
+    def test_unknown_id_never_falls_back_to_latest(self):
+        self.cli(['run', 'first'], [response(message('answer'))])
+        saved, = self.root.rglob('*.json')
+        for invalid in ('../' + saved.stem, saved.name, '', 'f' * 32):
+            rc, api, _ = self.cli(['resume', invalid], [])
+            self.assertEqual(rc, 1)
+            api.create.assert_not_called()
+        with self.assertRaises(AgentError):
+            Session(self.root, 'example', session_id=saved.stem)
+        saved.chmod(0o644)
+        rc, _, log = self.cli(['resume', saved.stem], [])
+        self.assertEqual(rc, 1)
+        self.assertIn('non-private', log)
+
+    def test_clear_allocates_a_new_id(self):
+        rc, _, log = self.cli([], [response(message('done')), response(message('new'))],
+                              'first\n/clear\nsecond\n/exit\n')
+        self.assertEqual(rc, 0)
+        first, second = [line.split()[-1] for line in log.splitlines() if line.startswith('Session ID:')]
+        self.assertNotEqual(first, second)
+        saved, = self.root.rglob('*.json')
+        self.assertEqual(saved.stem, second)
+
     def test_restart_preserves_completed_actions(self):
         marker = self.root / "marker"
         rc, _, log = self.cli(["run", "--max-turns", "2", "do something"], [

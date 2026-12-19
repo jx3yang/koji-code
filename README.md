@@ -112,7 +112,7 @@ Start `./koji-code` (or `./koji-code --ask`) for interactive chat. Answers rende
 
 Screenshot paste supports clipboard PNGs up to 10 MiB each via `wl-paste` (Wayland, package `wl-clipboard`), `xclip` (X11), or Windows PowerShell (WSL). Only this feature needs a clipboard helper. Submitted images go to the API, count toward usage, and persist in plaintext checkpoints for replay. Crop out sensitive information first.
 
-**Steer while Koji works.** Type a correction like `Skip the refactor. Just write a failing test.` and press Enter while the spinner is visible. Koji echoes your correction when it takes effect. You can send multiple corrections or leave an unfinished draft for the next prompt. In the default compact view, your draft stays visible as Koji switches between thinking and running commands.
+**Steer while Koji works.** Type a correction like `Skip the refactor. Just write a failing test.` and press Enter while the spinner is visible. Koji echoes your correction when it takes effect. You can send multiple corrections or leave an unfinished draft for the next prompt. Long drafts wrap across rows without inserting newlines. If the draft exceeds the terminal height, the visible rows follow the cursor. In the default compact view, your draft stays visible as Koji switches between thinking and running commands.
 
 - During thinking, Enter interrupts the local wait immediately. Koji discards the entire superseded round, checkpoints your messages in order and starts a new request with the updated conversation. It cannot edit a request already sent to the API. Interrupted requests count toward the turn limit and may still be billed even if usage totals are unavailable.
 - During Bash, corrections queue until the command finishes or hits its timeout. Koji records the result first; changes are not rolled back.
@@ -128,11 +128,15 @@ Edit your prompt with the arrow keys and recall prompts with ↑ and ↓. Tab co
 
 ## Resume
 
-Run the following from the same working directory to resume the most recently saved conversation.
+Koji prints a **session ID** at startup and a ready-to-copy resume command when you exit a saved session. Type `/session` at the idle prompt to see the ID again. From the **same working directory**, run:
 
 ```bash
-./koji-code resume
+./koji-code sessions           # List IDs and local save times, newest first
+./koji-code resume             # Continue the latest saved conversation
+./koji-code resume SESSION_ID  # Replace SESSION_ID with the full 32-character ID
 ```
+
+`sessions` works offline without an API key and does not display conversation contents. Existing checkpoints already have IDs. Resuming keeps the same ID; `/clear` deletes the current checkpoint and assigns a new ID. A new session appears in the list after its first checkpoint.
 
 Interrupted tasks continue immediately and may incur API charges. Completed sessions open for a follow-up. To import trusted task notes from before checkpointing was available, use `./koji-code resume --from-file ./notes.md`. This sends the notes as a new prompt. Check the notes before running them with automatic Bash execution.
 

@@ -2,6 +2,7 @@
 import codecs
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from itertools import chain
 import os
 from select import select
 import sys
@@ -110,7 +111,9 @@ class Composer:
         self.pause = False
         self._session_fd = None
         self._preview = ""
-        self._painted = 0
+        self._painted = self._below = 0
+        self._visible = False
+        self._layout = None
         self._recall = 0
         self._saved = ''
         self._left, self._right = [], []  # stacks either side of the cursor
@@ -132,6 +135,7 @@ class Composer:
         return ''.join(self._left) + ''.join(reversed(self._right))
 
     def take_draft(self) -> str:
+        self._layout = None
         text = self._text()
         self._notice = None
         self._left.clear()
@@ -144,6 +148,7 @@ class Composer:
         return text
 
     def _feed(self, data):
+        self._layout = None
         # UTF-8 characters and escape sequences can span multiple reads.
         run = []
         left, right = self._left, self._right
@@ -230,7 +235,7 @@ class Composer:
         self._preview = (self._preview + display(delta))[-1024:]
 
     def clear_frame(self):
-        if self._painted:
+        if self._visible:
             print(self._erase(), end='', file=sys.stderr, flush=True)
 
     @contextmanager
@@ -251,11 +256,38 @@ class Composer:
                 self.clear_frame()
 
     def _erase(self):
-        prefix = '\r\033[K'
-        if self._painted:
-            prefix += '\033[A\r\033[K' * self._painted
-            self._painted = 0
+        # Edits may leave the cursor above the last wrapped row.
+        prefix = (f'\033[{self._below}B' if self._below else '') + '\r\033[K'
+        prefix += '\033[A\r\033[K' * self._painted
+        self._painted = self._below = 0
+        self._visible = False
         return prefix
+
+    def _draft_rows(self, width, height, stream):
+        """Wrap editing units without inserting newlines into the submitted text."""
+        prefix = 'koji › ' if width > cells('koji › ') else ''
+        col = cells(prefix)
+        rows = [color(prefix, '36', stream)]
+        cursor = None
+        for i, glyph in enumerate(chain(self._left, reversed(self._right))):
+            glyph = glyph.replace('\n', '↵').replace('\t', '⇥')
+            size = cells(glyph)
+            if size > width:
+                glyph, size = '…', 1
+            if col + size > width:
+                rows.append('')
+                col = 0
+            if i == len(self._left):
+                cursor = len(rows) - 1, col
+            rows[-1] += glyph
+            col += size
+        row, column = cursor or (len(rows) - 1, col)
+        if self._paste is not None or not (self._left or self._right):
+            hint = 'Pasting…' if self._paste is not None else 'Enter to steer · Ctrl-G pauses · Ctrl-C stops'
+            if col < width:
+                rows[-1] += color(_fit(hint, width - col), '90', stream)
+        start = max(0, min(row - height // 2, len(rows) - height))
+        return rows[start:start + height], row - start, column
 
     def _draw(self, label, elapsed):
         stream = sys.stderr
@@ -268,43 +300,38 @@ class Composer:
         elif self._queue:
             action = 'steering' if label.startswith('Thinking') else 'queued'
             state = f'{len(self._queue)} {action} · {state}'
-        prefix = 'koji › '
-        if cells(prefix) >= width:
-            prefix = ''
-        room = width - cells(prefix)
-        before = ''.join(self._left[-room-1:]).replace('\n', '↵').replace('\t', '⇥')
-        after = ''.join(reversed(self._right[-room-1:])).replace('\n', '↵').replace('\t', '⇥')
-        before = _fit(before, room - min(room // 3, cells(after)), tail=True)
-        if self._paste is not None:
-            after = 'Pasting…'
-        elif not before and not after:
-            after = 'Enter to steer · Ctrl-G pauses · Ctrl-C stops'
-        space = room - cells(before)
-        after = _fit(after, space) if space else ''
-        if not self._right:
-            after = color(after, '90', stream)
-        line = color(prefix, '36', stream) + before + after
+        height = size.lines or 24
+        # Reuse the layout on spinner ticks, including for large pasted drafts.
+        if self._layout is None or self._layout[:2] != (width, height):
+            self._layout = width, height, self._draft_rows(width, max(1, height - 1), stream)
+        draft, row, column = self._layout[2]
         frame = self._erase()
+        lines = []
         preview = self._preview
-        if preview and width > 12 and size.lines > 2:
-            rows = min(5, size.lines // 3)
+        space = height - len(draft) - 1  # reserve a status row
+        if preview and width > 12 and space > 0:
+            count = min(5, height // 3, space)
             tail = render(preview, min(width - 4, 110), 'NO_COLOR' not in os.environ)
-            for row in tail.split('\n')[-rows:]:
-                frame += color('  │ ', '36', stream) + row + '\r\n'
-                self._painted += 1
-        if size.lines != 1:
-            frame += color(_fit(self._notice or state, width), '36', stream) + '\r\n'
-            self._painted += 1
-            if self._painted + 1 < size.lines:
-                frame += '\r\n'
-                self._painted += 1
-        print(frame + line + '\r\033[%dG' % (cells(prefix + before) + 1), end='', file=stream, flush=True)
+            for part in tail.split('\n')[-count:]:
+                lines.append(color('  │ ', '36', stream) + part)
+        if height > 1:
+            lines.append(color(_fit(self._notice or state, width), '36', stream))
+            if len(lines) + len(draft) < height:
+                lines.append('')
+        lines.extend(draft)
+        self._visible = True
+        self._painted = len(lines) - 1
+        self._below = len(draft) - row - 1
+        frame += '\r\n'.join(lines)
+        if self._below:
+            frame += f'\033[{self._below}A'
+        print(frame + f'\r\033[{column + 1}G', end='', file=stream, flush=True)
 
     def _listen(self, fd, stop, label):
         start = time.monotonic()
         # Replace an existing frame in one write. Delay only the first paint
         # so short tasks don't flash a spinner.
-        if self._painted:
+        if self._visible:
             self._draw(label, 0)
         while True:
             ready = select([fd, stop], [], [], .1)[0]
