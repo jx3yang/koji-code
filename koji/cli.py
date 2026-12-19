@@ -16,9 +16,9 @@ from .images import prompt_text
 from .session import Session
 from .shell import Shell
 from .terminal import Editor, answer, command_line, display, info, welcome
-from .modes import cook, focused, swarm
+from .modes import cook, focused, zerg
 
-MODES = {"agent": focused, "swarm": swarm, "cook": cook}
+MODES = {"agent": focused, "zerg": zerg, "cook": cook}
 
 
 def authorize(command, ask, *, compact=False, mode=None):
@@ -34,7 +34,7 @@ def authorize(command, ask, *, compact=False, mode=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="koji-code", description="Coding agent with Bash, Agent, Swarm and Cook.")
+    parser = argparse.ArgumentParser(prog="koji-code", description="Coding agent with Bash, Agent, Zerg and Cook.")
     parser.add_argument("--verbose", action="store_true", help="show individual command previews and exit statuses")
     parser.add_argument("--no-auto", action="store_true", help="disable model delegation; explicit modes still work")
     parser.add_argument("--ask", action="store_true",
@@ -57,7 +57,7 @@ def main():
     for name, help_text in [("run", "work on a single task"),
                             ("agent", "give one fresh worker a self-contained task"),
                             ("cook", "three high-effort passes"),
-                            ("swarm", "plan, delegate and verify a project task")]:
+                            ("zerg", "plan, delegate and verify a project task")]:
         run = sub.add_parser(name, help=help_text)
         if name == "agent":
             run.add_argument("--tier", choices=TIERS, default="medium", help="worker tier (default: medium)")
@@ -166,7 +166,7 @@ def main():
                         if task == "/help":
                             info("/agent [--tier tiny|small|medium|large] TASK   Run a fresh worker\n"
                                  "/cook TASK    Measure, refine and verify\n"
-                                 "/swarm TASK   Plan, delegate and integrate\n"
+                                 "/zerg TASK    Plan, delegate and integrate\n"
                                  "/continue     Resume with a fresh request budget\n"
                                  "/image        Attach clipboard screenshot (Alt-V or Ctrl-V)\n"
                                  "/tools        Show commands and exit statuses from the last task\n"
@@ -213,7 +213,7 @@ def main():
                     elif agent.workflow:
                         info("Mode paused. Use /continue to resume or /clear to discard it.")
                         continue
-                    elif not mode and task.split()[0] in ("/agent", "/cook", "/swarm"):
+                    elif not mode and task.split()[0] in ("/agent", "/cook", "/zerg"):
                         mode, *rest = task[1:].split(maxsplit=1)
                         if not rest:
                             info(f"Usage: /{mode} TASK")
@@ -229,7 +229,7 @@ def main():
                         if mode == "agent":
                             task = [{"type": "input_text", "text": task}, *content[1:]]
                         elif mode:
-                            # Swarm planning and Cook inherit prior chat.
+                            # Zerg planning and Cook inherit prior chat.
                             agent.history.append({"role": "user", "content": content})
                         else:
                             task = content

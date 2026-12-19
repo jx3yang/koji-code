@@ -22,7 +22,7 @@ class CLITest(unittest.TestCase):
         with patch.dict(os.environ, OPENAI_API_KEY="example-private"), patch.object(sys, "argv", ["koji-code", "doctor"]), redirect_stdout(out):
             self.assertEqual(main(), 0)
         self.assertNotIn("example-private", out.getvalue())
-        self.assertIn("4 (bash, agent, swarm, cook)", out.getvalue())
+        self.assertIn("4 (bash, agent, zerg, cook)", out.getvalue())
         self.assertIn("1 (bash)", out.getvalue())
 
     def test_escape_terminal_controls(self):

@@ -61,7 +61,7 @@
 <circle cx="-12" cy="9" r="4" fill="#c0a5ff"/>
 <circle cx="12" cy="9" r="4" fill="#c0a5ff"/>
 </g>
-<text x="577" y="354" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="21" font-weight="700">Swarm</text>
+<text x="577" y="354" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="21" font-weight="700">Zerg</text>
 <text x="558" y="390" text-anchor="middle" fill="#bdcde1" font-family="system-ui, sans-serif" font-size="16" font-weight="400">Coordinate tasks</text>
 <path d="M558 411V449" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 <path d="M773 287V307" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />

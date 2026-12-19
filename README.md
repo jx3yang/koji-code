@@ -2,7 +2,7 @@
 
 Koji is a terminal coding agent for Linux and WSL. It can run commands, send a focused task to a fresh worker, coordinate a team, or test competing solutions against a baseline. It needs only Python 3.11+ and Bash to run.
 
-[Quick start](#start) · [Architecture](#how-koji-works) · [Agent](#agent) · [Swarm](#swarm) · [Cook](#cook) · [Model routing](#worker-models-and-effort) · [Screenshots and steering](#terminal-and-recovery) · [Resume](#resume)
+[Quick start](#start) · [Architecture](#how-koji-works) · [Agent](#agent) · [Zerg](#zerg) · [Cook](#cook) · [Model routing](#worker-models-and-effort) · [Screenshots and steering](#terminal-and-recovery) · [Resume](#resume)
 
 ## Start
 
@@ -31,7 +31,7 @@ cd ~/Projects/llama.cpp
 
 ## How Koji works
 
-Koji runs in the directory where you launch it. The main model can answer directly or call one of four native tools at a time: `bash(command)`, `agent(task, tier)`, `swarm(task)` or `cook(task)`. After each result, it can check the evidence, take another step or answer you.
+Koji runs in the directory where you launch it. The main model can answer directly or call one of four native tools at a time: `bash(command)`, `agent(task, tier)`, `zerg(task)` or `cook(task)`. After each result, it can check the evidence, take another step or answer you.
 
 ![Astra can answer directly or propose a tool. Approved calls return bounded output or a report to the conversation.](docs/diagrams/architecture.svg)
 
@@ -46,7 +46,7 @@ In chat or `./koji-code run`, ask for a mode by name or let Koji choose. To guar
 | Your question | Mode | What carries forward? |
 | --- | --- | --- |
 | Where does the parser spend time? | [Agent](#agent) | One worker's report |
-| Can we change the parser without breaking callers? | [Swarm](#swarm) | Direct prerequisite reports, then an integration review |
+| Can we change the parser without breaking callers? | [Zerg](#zerg) | Direct prerequisite reports, then an integration review |
 | How much faster can we make it? | [Cook](#cook) | The baseline, trials and findings in one conversation |
 
 ### Agent
@@ -61,15 +61,15 @@ Use `/agent TASK` for a focused investigation. State the goal and constraints in
 
 The worker gets a separate conversation and scratch directory, but **shares the checkout**. Its file edits are visible to the parent. An explicit Agent command goes straight to the worker without a planning request.
 
-### Swarm
+### Zerg
 
-Use `/swarm TASK` when work can be split into independently verifiable parts. The planner sees prior chat and assigns each task a [worker tier](#worker-models-and-effort), a role and any prerequisites. For example, a parser change could follow this plan:
+Use `/zerg TASK` when work can be split into independently verifiable parts. The planner sees prior chat and assigns each task a [worker tier](#worker-models-and-effort), a role and any prerequisites. For example, a parser change could follow this plan:
 
 ```bash
-./koji-code swarm "Remove repeated parsing, preserve the public API, and verify backward compatibility."
+./koji-code zerg "Remove repeated parsing, preserve the public API, and verify backward compatibility."
 ```
 
-![The planner splits a parser change into parallel reads, an exclusive edit and verification. Failure blocks the dependent edit but not independent work. A fresh reviewer checks the result.](docs/diagrams/swarm.svg)
+![The planner splits a parser change into parallel reads, an exclusive edit and verification. Failure blocks the dependent edit but not independent work. A fresh reviewer checks the result.](docs/diagrams/zerg.svg)
 
 - **Concurrency:** A plan contains up to eight tasks. Up to three independent read or verification **model requests** can overlap. Bash commands and approvals stay serial. Edits run exclusively.
 - **Context:** Each worker starts fresh with the goal, its assignment and reports from direct prerequisites. Workers do not inherit one another's transcripts. The final reviewer starts fresh with the goal, plan and reports.
@@ -77,7 +77,7 @@ Use `/swarm TASK` when work can be split into independently verifiable parts. Th
 
 ### Cook
 
-Use `/cook TASK` when you need to compare alternatives against a measurable baseline. Unlike Swarm, Cook keeps **one conversation and scratch directory** across three high-effort passes.
+Use `/cook TASK` when you need to compare alternatives against a measurable baseline. Unlike Zerg, Cook keeps **one conversation and scratch directory** across three high-effort passes.
 
 ```bash
 ./koji-code --ask cook --max-turns 30 "Reduce parser startup time by 5x without changing its output."
@@ -91,9 +91,9 @@ All three modes consume API requests. `--max-turns` covers the whole task, inclu
 
 ### Worker models and effort
 
-The Swarm planner assesses each node separately. For `agent` calls, the main model chooses the tier as part of the call. Both are instructed to pick the smallest capable tier. Koji maps the chosen tier to a model and reasoning effort without an extra classification request.
+The Zerg planner assesses each node separately. For `agent` calls, the main model chooses the tier as part of the call. Both are instructed to pick the smallest capable tier. Koji maps the chosen tier to a model and reasoning effort without an extra classification request.
 
-![The main model, Swarm planner or explicit Agent command selects a tier. Tiny routes to Nano, small to Mini, medium and large to Astra.](docs/diagrams/routing.svg)
+![The main model, Zerg planner or explicit Agent command selects a tier. Tiny routes to Nano, small to Mini, medium and large to Astra.](docs/diagrams/routing.svg)
 
 | Tier | Model | Reasoning effort | Typical assignment |
 | --- | --- | --- | --- |
@@ -102,7 +102,7 @@ The Swarm planner assesses each node separately. For `agent` calls, the main mod
 | `medium` | `gpt-6.3-astra` | medium | Trace behavior across several files |
 | `large` | `gpt-6.3-astra` | high | Diagnose an intermittent failure or review a risky change |
 
-To bypass planning, use `./koji-code agent --tier tiny "Locate the CLI entry point"` or `/agent --tier small Run the parser tests and summarize failures`. Explicit Agent commands default to `medium`. Koji displays the model and effort at dispatch. Your API project needs access to the selected models; Koji does not silently switch models on failure. Swarm planning, final integration and Cook use Astra at high effort.
+To bypass planning, use `./koji-code agent --tier tiny "Locate the CLI entry point"` or `/agent --tier small Run the parser tests and summarize failures`. Explicit Agent commands default to `medium`. Koji displays the model and effort at dispatch. Your API project needs access to the selected models; Koji does not silently switch models on failure. Zerg planning, final integration and Cook use Astra at high effort.
 
 ## Terminal and recovery
 
@@ -116,7 +116,7 @@ Screenshot paste supports clipboard PNGs up to 10 MiB each via `wl-paste` (Wayla
 
 - During thinking, Enter interrupts the local wait immediately. Koji discards the entire superseded round, checkpoints your messages in order and starts a new request with the updated conversation. It cannot edit a request already sent to the API. Interrupted requests count toward the turn limit and may still be billed even if usage totals are unavailable.
 - During Bash, corrections queue until the command finishes or hits its timeout. Koji records the result first; changes are not rolled back.
-- Steering during Agent, Swarm or Cook stops the remaining plan and returns control to the main conversation. Use a new mode command at idle to start a fresh plan. While busy, input is conversation text, not slash commands.
+- Steering during Agent, Zerg or Cook stops the remaining plan and returns control to the main conversation. Use a new mode command at idle to start a fresh plan. While busy, input is conversation text, not slash commands.
 - Steering needs an interactive terminal with Readline. Single-task commands, pipes and `TERM=dumb` do not use the live composer. Input is only persistent after handoff to the conversation thread.
 - At an approval prompt, type a fresh `y` or `yes` and Enter to approve. The prompt does not use history, queued text or bracketed paste.
 

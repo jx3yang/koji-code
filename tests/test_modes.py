@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock
 
 from koji.agent import Agent, AgentError, BASH
-from koji.modes import cook, parse_plan, swarm
+from koji.modes import cook, parse_plan, zerg
 from koji.shell import Shell
 from tests.test_agent import call, delegate, message, response
 
@@ -40,7 +40,7 @@ class ModeTests(unittest.TestCase):
             with self.assertRaises(AgentError):
                 parse_plan(json.dumps(plan))
 
-    def test_swarm_parallel_requests_serial_approval_and_failure_gate(self):
+    def test_zerg_parallel_requests_serial_approval_and_failure_gate(self):
         plan = [node("lookup", tier="tiny"), node("inspect"), node("implement", [0, 1], "edit", "medium"),
                 node("check", [2], "verify", "large"), node("publish", [3], "edit")]
         barrier = threading.Barrier(2, timeout=3)
@@ -75,7 +75,7 @@ class ModeTests(unittest.TestCase):
 
         self.api.create.side_effect = create
         self.agent.approve.side_effect = lambda cmd: threading.current_thread() is threading.main_thread()
-        swarm(self.agent, "test")
+        zerg(self.agent, "test")
         self.assertEqual(len(set(paths)), 2)
         self.assertEqual(self.agent.approve.call_count, 2)
         self.assertEqual(self.output[-1], "integration report")
@@ -113,7 +113,7 @@ class ModeTests(unittest.TestCase):
 
             self.agent.history.clear()
             self.api.create.side_effect = create
-            swarm(self.agent, "test")
+            zerg(self.agent, "test")
             self.agent.approve.assert_not_called()
         self.assertEqual(self.output, ["partial report"] * 3)
 
@@ -142,7 +142,7 @@ class ModeTests(unittest.TestCase):
         self.agent.approve.return_value = False
         self.api.create.side_effect = [response(message(json.dumps(plan))), response(call("touch denied")),
                                        response(message("PASS\nignored")), response(message("blocked"))]
-        swarm(self.agent, "test")
+        zerg(self.agent, "test")
         self.assertFalse((self.agent.shell.cwd / "denied").exists())
         report = self.api.create.call_args.args[1][0]["content"]
         self.assertIn("Operator denied", report)
@@ -151,22 +151,22 @@ class ModeTests(unittest.TestCase):
     def test_delegation_denial_and_protocol_failure_return_to_parent(self):
         self.agent.approve.side_effect = [False, True]
         self.api.create.side_effect = [response(delegate("cook", "try this")),
-                                       response(delegate("swarm", "inspect", "b")),
+                                       response(delegate("zerg", "inspect", "b")),
                                        response(message("invalid plan")), response(message("handled"))]
-        self.agent.ask("help", modes={"swarm": swarm, "cook": cook})
+        self.agent.ask("help", modes={"zerg": zerg, "cook": cook})
         self.assertEqual(self.output, ["handled"])
         self.assertIn("denied", self.agent.history[2]["output"])
-        self.assertIn("Expected a JSON swarm plan", self.agent.history[4]["output"])
+        self.assertIn("Expected a JSON zerg plan", self.agent.history[4]["output"])
         self.assertIsNone(self.agent.workflow)
 
     def test_workers_cannot_delegate_and_reports_are_bounded(self):
         report = "result" * 100
         self.agent.shell.max_bytes = 64
         self.api.create.side_effect = [response(delegate("cook", "optimize")),
-                                       response(delegate("swarm", "nested", "b")),
+                                       response(delegate("zerg", "nested", "b")),
                                        response(message("baseline")), response(message("trial")),
                                        response(message(report)), response(message("done"))]
-        self.agent.ask("help", modes={"swarm": swarm, "cook": cook})
+        self.agent.ask("help", modes={"zerg": zerg, "cook": cook})
         self.agent.approve.assert_called_once_with("optimize", mode="cook")
         self.assertIn("disabled", self.api.create.call_args_list[2].args[1][3]["output"])
         result = json.loads(self.agent.history[2]["output"])

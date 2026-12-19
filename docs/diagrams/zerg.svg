@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="640" viewBox="0 0 900 640" role="img" aria-labelledby="title desc">
-<title id="title">Swarm  /  Dependency graph</title>
+<title id="title">Zerg  /  Dependency graph</title>
 <desc id="desc">The planner splits a parser change into parallel reads, an exclusive edit and verification. Failure blocks the dependent edit but not independent work. A fresh reviewer checks the result.</desc>
 <defs>
   <linearGradient id="sky" x2="1" y2="1"><stop stop-color="#18283e"/><stop offset="0.6" stop-color="#0c1320"/></linearGradient>
@@ -10,11 +10,11 @@
 <path d="M34 44l8 -15" fill="none" stroke="#c0a5ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
 <path d="M43 44l8 -15" fill="none" stroke="#c0a5ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
 <path d="M52 44l8 -15" fill="none" stroke="#c0a5ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
-<text x="81" y="44" text-anchor="start" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="23" font-weight="700">Swarm  /  Dependency graph</text>
+<text x="81" y="44" text-anchor="start" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="23" font-weight="700">Zerg  /  Dependency graph</text>
 <text x="795" y="42" text-anchor="middle" fill="#c0a5ff" font-family="ui-monospace, monospace" font-size="15" font-weight="700">KOJI  /  03</text>
 <path d="M32 68H868" fill="none" stroke="#344761" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
 <rect x="278" y="90" width="344" height="68" rx="14" fill="#152235" stroke="#c0a5ff" />
-<text x="450.0" y="120.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="19" font-weight="700">Swarm planner</text>
+<text x="450.0" y="120.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="19" font-weight="700">Zerg planner</text>
 <text x="450.0" y="144.0" text-anchor="middle" fill="#bdcde1" font-family="system-ui, sans-serif" font-size="16" font-weight="400">Assign tasks, tiers and dependencies</text>
 <path d="M450 158V178M161 178H739" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 <path d="M161 178V195" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />

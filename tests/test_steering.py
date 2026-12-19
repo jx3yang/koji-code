@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from koji.agent import Agent, TurnLimit
 from koji.composer import Composer
-from koji.modes import cook, swarm
+from koji.modes import cook, zerg
 from koji.session import Session
 from koji.terminal import answer
 from tests.test_agent import call, delegate, message, response
@@ -95,7 +95,7 @@ class SteeringTests(unittest.TestCase):
         self.assertEqual(self.agent.history[3]['content'], 'new direction')
         self.agent.shell.run.assert_not_called()
 
-    def test_swarm_discards_entire_parallel_round(self):
+    def test_zerg_discards_entire_parallel_round(self):
         plan = '[{"kind":"read","task":"one","tier":"small","needs":[]},' \
                '{"kind":"read","task":"two","tier":"small","needs":[]}]'
         def reply(_, history, tools, **options):
@@ -108,7 +108,7 @@ class SteeringTests(unittest.TestCase):
             return response(message(plan))
         self.agent.api.create.side_effect = reply
         self.agent.max_turns = 4
-        self.assertEqual(self.agent.ask('review', explicit=swarm), 'redirected')
+        self.assertEqual(self.agent.ask('review', explicit=zerg), 'redirected')
         self.assertEqual(self.agent.remaining, 0)
         self.agent.approve.assert_not_called()
         self.assertEqual(self.agent.history[-2]['content'], 'stop workers')

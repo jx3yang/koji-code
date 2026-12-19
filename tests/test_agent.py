@@ -65,7 +65,7 @@ END"""
         requests = [json.loads(c.args[2]) for c in connection.return_value.request.call_args_list]
         self.assertEqual(len(requests), 4)
         for req in requests:
-            self.assertEqual([t["name"] for t in req["tools"]], ["bash", "agent", "swarm", "cook"])
+            self.assertEqual([t["name"] for t in req["tools"]], ["bash", "agent", "zerg", "cook"])
             self.assertFalse(req["parallel_tool_calls"])
             for t in req["tools"]:
                 self.assertTrue(t["strict"])

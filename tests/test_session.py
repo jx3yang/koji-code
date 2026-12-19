@@ -184,10 +184,17 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text())["history"][1::2], [r["output"][0] for r in replies])
         self.assertIn("measured", log)
 
-    def test_swarm_budget_and_restore_partial_batch(self):
+    def test_restore_legacy_swarm_workflow(self):
+        session = Session(Path.cwd(), "fake")
+        agent = Mock(history=[], usage={}, workflow={"mode": "swarm", "task": "inspect", "steps": {}})
+        session.save(agent, "working", ask=False)
+        session.restore(agent)
+        self.assertEqual(agent.workflow["mode"], "zerg")
+
+    def test_zerg_budget_and_restore_partial_batch(self):
         from tests.test_modes import node
         plan = [node("first"), node("second"), node("join", [0, 1])]
-        rc, api, _ = self.cli(["swarm", "--max-turns", "2", "task"], [
+        rc, api, _ = self.cli(["zerg", "--max-turns", "2", "task"], [
             response(message(json.dumps(plan))), response(message("PASS\nfirst result"))])
         self.assertEqual(rc, 2)
         self.assertEqual(api.create.call_count, 2)
@@ -209,12 +216,12 @@ class SessionTests(unittest.TestCase):
         path, = self.root.rglob("*.json")
         self.assertIsNone(json.loads(path.read_text())["workflow"])
 
-    def test_swarm_interrupted_worker_restores_approval_and_call_id(self):
+    def test_zerg_interrupted_worker_restores_approval_and_call_id(self):
         from tests.test_modes import node
         plan = [node("modify", kind="edit")]
         with patch("koji.cli.Shell.run", side_effect=KeyboardInterrupt):
             rc, _, _ = self.cli([], [response(message(json.dumps(plan))), response(call("true", "edit"))],
-                                "/swarm change\n")
+                                "/zerg change\n")
         self.assertEqual(rc, 130)
         rc, api, log = self.cli(["resume"], [response(message("FAIL\nuncertain")),
                                             response(message("not verified"))], "/exit\n")
@@ -279,16 +286,16 @@ class SessionTests(unittest.TestCase):
 
     def test_legacy_commands_cannot_dispatch_or_reach_bash(self):
         with patch("koji.cli.Shell.run") as run:
-            rc, api, _ = self.cli(["run", "task"], [response(call("koji:swarm inspect; echo bad")),
+            rc, api, _ = self.cli(["run", "task"], [response(call("koji:zerg inspect; echo bad")),
                                                    response(message("done"))])
             self.assertEqual(rc, 0)
             self.assertIn("disabled", api.create.call_args.args[1][2]["output"])
             run.assert_not_called()
 
-    def test_bash_swarm_cook_bash_in_one_conversation(self):
+    def test_bash_zerg_cook_bash_in_one_conversation(self):
         from tests.test_modes import node
         replies = [response(call("echo context", "a")),
-                   response(delegate("swarm", "inspect parser.py", "b")),
+                   response(delegate("zerg", "inspect parser.py", "b")),
                    response(message(json.dumps([node("inspect parser.py")]))),
                    response(message("PASS\nparser.py:1")), response(message("reviewed")),
                    response(delegate("cook", "optimize the parser", "c")),
@@ -307,7 +314,7 @@ class SessionTests(unittest.TestCase):
             self.assertNotIn("Review parser.py and optimize it", str(requests[index].args[1]))
         self.assertIn("reviewed", requests[6].args[1][4]["output"])
         for i, request in enumerate(requests):
-            names = ["bash", "agent", "swarm", "cook"] if i in (0, 1, 5, 9, 10) else ["bash"]
+            names = ["bash", "agent", "zerg", "cook"] if i in (0, 1, 5, 9, 10) else ["bash"]
             self.assertEqual([tool["name"] for tool in request.args[2]], names)
             self.assertNotIn("koji:", request.args[0])
         history = requests[-1].args[1]
@@ -335,15 +342,15 @@ class SessionTests(unittest.TestCase):
 
     def test_disabled_and_text_mentions_never_dispatch(self):
         with patch("koji.cli.Shell.run") as run:
-            rc, api, log = self.cli(["--no-auto", "run", "Explain swarm"],
-                                    [response(delegate("swarm", "inspect")), response(message("KOJI:swarm"))])
+            rc, api, log = self.cli(["--no-auto", "run", "Explain zerg"],
+                                    [response(delegate("zerg", "inspect")), response(message("KOJI:zerg"))])
             self.assertEqual(rc, 0)
             self.assertEqual([t["name"] for t in api.create.call_args.args[2]], ["bash"])
             self.assertIn("disabled", api.create.call_args.args[1][2]["output"])
             run.assert_not_called()
-        rc, api, log = self.cli(["run", "quote the marker"], [response(message("KOJI:swarm"))])
+        rc, api, log = self.cli(["run", "quote the marker"], [response(message("KOJI:zerg"))])
         self.assertEqual(rc, 0)
-        self.assertIn("KOJI:swarm", log)
+        self.assertIn("KOJI:zerg", log)
         self.assertEqual(api.create.call_count, 1)
 
     def test_interrupted_delegated_command_closes_inner_then_outer_call(self):

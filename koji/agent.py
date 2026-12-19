@@ -51,7 +51,7 @@ def tool(name, argument, description):
 BASH = tool("bash", "command", "Run a Bash command in the workspace and return its exit code and bounded output.")
 DELEGATES = {
     "agent": "Delegate one self-contained task to a fresh worker without chat history.",
-    "swarm": "Plan, distribute and verify a multi-part task with independent workers.",
+    "zerg": "Plan, distribute and verify a multi-part task with independent workers.",
     "cook": "Measure, test competing improvements and verify the result in three passes.",
 }
 

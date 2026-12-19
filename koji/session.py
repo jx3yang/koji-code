@@ -86,6 +86,8 @@ class Session:
         agent.history = data["history"]
         agent.usage = data["usage"]
         agent.workflow = data.get("workflow")
+        if agent.workflow and agent.workflow.get("mode") == "swarm":
+            agent.workflow["mode"] = "zerg"
         if data["status"] in ("executing", "proposed"):
             history = agent.history
             if agent.workflow:

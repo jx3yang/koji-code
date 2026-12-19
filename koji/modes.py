@@ -49,7 +49,7 @@ def job(parent, key, prompt, *, shared=False, **options):
 
         def approve(command):
             if not parent.activity.compact:
-                info("Agent" if flow["mode"] == "agent" else f"Swarm · {key}")
+                info("Agent" if flow["mode"] == "agent" else f"Zerg · {key}")
             allowed = parent.approve(command)
             if not allowed:
                 state["denied"] = True
@@ -89,7 +89,7 @@ def finish(agent, report):
 def fresh_report(agent, key, prompt, **options):
     """Keep working history private; explicit modes retain the task and final answer."""
     flow = agent.workflow
-    # Older checkpoints ran Swarm integration in the shared conversation.
+    # Older checkpoints ran Zerg integration in the shared conversation.
     previous = flow["steps"].get(key)
     shared = previous is not None and "history" not in previous
     report, = run_group(agent, [job(agent, key, prompt, shared=shared, **options)])
@@ -134,9 +134,9 @@ def parse_plan(text):
     try:
         nodes = json.loads(text)
     except (ValueError, RecursionError):
-        raise ProtocolError("Expected a JSON swarm plan.") from None
+        raise ProtocolError("Expected a JSON zerg plan.") from None
     if not isinstance(nodes, list) or not 1 <= len(nodes) <= 8:
-        raise ProtocolError("Expected 1-8 swarm nodes.")
+        raise ProtocolError("Expected 1-8 zerg nodes.")
     for i, node in enumerate(nodes):
         if not (isinstance(node, dict) and set(node) == {"task", "needs", "kind", "tier"}
                 and isinstance(node["task"], str) and node["task"].strip()
@@ -145,7 +145,7 @@ def parse_plan(text):
                 and isinstance(node["needs"], list)
                 and all(type(j) is int and 0 <= j < i for j in node["needs"])
                 and len(set(node["needs"])) == len(node["needs"])):
-            raise ProtocolError(f"Invalid swarm node or dependency at index {i}.")
+            raise ProtocolError(f"Invalid zerg node or dependency at index {i}.")
         if node["kind"] == "verify":
             if not node["needs"]:
                 raise ProtocolError(f"Missing verification target at index {i}.")
@@ -154,8 +154,8 @@ def parse_plan(text):
     return nodes
 
 
-def swarm(agent, task):
-    begin(agent, "swarm", task)
+def zerg(agent, task):
+    begin(agent, "zerg", task)
     plan = job(agent, "plan", PLAN + task, effort="high")
     text, = run_group(agent, [plan])
     try:
@@ -206,10 +206,10 @@ def swarm(agent, task):
                 report = "FAIL\nMissing verdict or evidence: " + report
             results[i] = report
             verdict = "passed" if i in passed else "failed"
-            info(f"  Swarm · node {i} {verdict} · {len(results)}/{len(nodes)} resolved")
+            info(f"  Zerg · node {i} {verdict} · {len(results)}/{len(nodes)} resolved")
 
     failed = sorted(set(results) - passed)
-    info(f"Swarm · {len(passed)}/{len(nodes)} passed · failed or blocked: {failed}")
+    info(f"Zerg · {len(passed)}/{len(nodes)} passed · failed or blocked: {failed}")
     prompt = (f"User goal: {task}\nIndependently verify the integrated project against the goal. "
               "Run relevant checks without editing. Distinguish observed results from worker claims. "
               "Report results per node, evidence, failures, "
