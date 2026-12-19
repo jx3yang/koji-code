@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="375" viewBox="0 0 900 375" role="img" aria-labelledby="title desc">
+<title id="title">Agent  /  Fresh context</title>
+<desc id="desc">The main conversation sends a task and tier to a fresh worker. The worker uses Bash and returns only its final report.</desc>
+<defs>
+  <linearGradient id="sky" x2="1" y2="1"><stop stop-color="#18283e"/><stop offset="0.6" stop-color="#0c1320"/></linearGradient>
+  <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="0.9" fill="#809cc3" opacity="0.16"/></pattern>
+</defs>
+<rect x="1" y="1" width="898" height="373" rx="22" fill="url(#sky)" stroke="#344761" />
+<rect x="2" y="2" width="896" height="371" rx="21" fill="url(#grid)" stroke="none" />
+<path d="M34 44l8 -15" fill="none" stroke="#85c6ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M43 44l8 -15" fill="none" stroke="#85c6ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M52 44l8 -15" fill="none" stroke="#85c6ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+<text x="81" y="44" text-anchor="start" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="23" font-weight="700">Agent  /  Fresh context</text>
+<text x="795" y="42" text-anchor="middle" fill="#85c6ff" font-family="ui-monospace, monospace" font-size="15" font-weight="700">KOJI  /  02</text>
+<path d="M32 68H868" fill="none" stroke="#344761" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="39" y="94" width="222" height="56" rx="14" fill="#152235" stroke="#67e8c0" />
+<g transform="translate(71 122)">
+<path d="M0 -15Q2 -2 15 0Q2 2 0 15Q-2 2 -15 0Q-2 -2 0 -15Z" fill="none" stroke="#67e8c0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="168" y="129" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="19" font-weight="700">Main chat</text>
+<path d="M150 151V332" fill="none" stroke="#344761" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 6"/>
+<rect x="339" y="94" width="222" height="56" rx="14" fill="#152235" stroke="#85c6ff" />
+<g transform="translate(371 122)">
+<path d="M-13 12Q-12 2 0 2T13 12 M-6 -7a6 6 0 1 0 12 0a6 6 0 1 0 -12 0" fill="none" stroke="#85c6ff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="468" y="129" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="19" font-weight="700">Fresh worker</text>
+<path d="M450 151V332" fill="none" stroke="#344761" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 6"/>
+<rect x="639" y="94" width="222" height="56" rx="14" fill="#152235" stroke="#ffbb7a" />
+<g transform="translate(671 122)">
+<path d="M-12 -10 -2 0 -12 10M2 10H14" fill="none" stroke="#ffbb7a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="768" y="129" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="19" font-weight="700">Bash</text>
+<path d="M750 151V332" fill="none" stroke="#344761" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 6"/>
+<circle cx="150" cy="197" r="4" fill="#85c6ff"/>
+<path d="M150 197H447" fill="none" stroke="#85c6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M447 197m-7 -5 7 5 -7 5" fill="none" stroke="#85c6ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="300.0" y="186" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="17" font-weight="400">Task + tier</text>
+<circle cx="450" cy="244" r="4" fill="#ffbb7a"/>
+<path d="M450 244H747" fill="none" stroke="#ffbb7a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M747 244m-7 -5 7 5 -7 5" fill="none" stroke="#ffbb7a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="600.0" y="233" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="17" font-weight="400">Inspect or test</text>
+<circle cx="750" cy="288" r="4" fill="#ffbb7a"/>
+<path d="M750 288H453" fill="none" stroke="#ffbb7a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M453 288m7 -5 -7 5 7 5" fill="none" stroke="#ffbb7a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="600.0" y="277" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="17" font-weight="400">Command result</text>
+<circle cx="450" cy="335" r="4" fill="#67e8c0"/>
+<path d="M450 335H153" fill="none" stroke="#67e8c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M153 335m7 -5 -7 5 7 5" fill="none" stroke="#67e8c0" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="300.0" y="324" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="17" font-weight="400">Final report only</text>
+<path d="M776 232h12q8 0 8 8v44q0 8 -8 8h-12" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<text x="831" y="267" text-anchor="middle" fill="#ffbb7a" font-family="ui-monospace, monospace" font-size="15" font-weight="700">LOOP</text>
+</svg>

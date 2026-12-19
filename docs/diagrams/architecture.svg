@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="495" viewBox="0 0 900 495" role="img" aria-labelledby="title desc">
+<title id="title">The tool loop</title>
+<desc id="desc">Astra can answer directly or propose a tool. Approved calls return bounded output or a report to the conversation.</desc>
+<defs>
+  <linearGradient id="sky" x2="1" y2="1"><stop stop-color="#18283e"/><stop offset="0.6" stop-color="#0c1320"/></linearGradient>
+  <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="0.9" fill="#809cc3" opacity="0.16"/></pattern>
+</defs>
+<rect x="1" y="1" width="898" height="493" rx="22" fill="url(#sky)" stroke="#344761" />
+<rect x="2" y="2" width="896" height="491" rx="21" fill="url(#grid)" stroke="none" />
+<path d="M34 44l8 -15" fill="none" stroke="#67e8c0" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M43 44l8 -15" fill="none" stroke="#67e8c0" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M52 44l8 -15" fill="none" stroke="#67e8c0" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+<text x="81" y="44" text-anchor="start" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="23" font-weight="700">The tool loop</text>
+<text x="795" y="42" text-anchor="middle" fill="#67e8c0" font-family="ui-monospace, monospace" font-size="15" font-weight="700">KOJI  /  01</text>
+<path d="M32 68H868" fill="none" stroke="#344761" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="32" y="94" width="175" height="66" rx="14" fill="#152235" stroke="#344761" />
+<text x="119.5" y="133.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="19" font-weight="700">Your task</text>
+<path d="M207 127H278" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M278 127m-7 -5 7 5 -7 5" fill="none" stroke="#829bb8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="282" y="87" width="336" height="80" rx="14" fill="#152235" stroke="#67e8c0" />
+<text x="450.0" y="123.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="21" font-weight="700">Main conversation</text>
+<text x="450.0" y="147.0" text-anchor="middle" fill="#bdcde1" font-family="system-ui, sans-serif" font-size="16" font-weight="400">GPT-6.3 Astra</text>
+<path d="M618 127H689" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M689 127m-7 -5 7 5 -7 5" fill="none" stroke="#829bb8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="693" y="94" width="175" height="66" rx="14" fill="#152235" stroke="#344761" />
+<text x="780.5" y="133.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="19" font-weight="700">Answer</text>
+<path d="M450 167V192" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M450 192m-5 -7 5 7 5 -7" fill="none" stroke="#829bb8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="308" y="196" width="284" height="52" rx="14" fill="#152235" stroke="#85c6ff" />
+<text x="450.0" y="228.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Approval policy</text>
+<path d="M308 222H268Q250 222 250 204V175Q250 157 268 157H278" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 6"/>
+<path d="M278 157m-7 -5 7 5 -7 5" fill="none" stroke="#829bb8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="191" y="226" text-anchor="middle" fill="#bdcde1" font-family="system-ui, sans-serif" font-size="16" font-weight="400">Denied</text>
+<path d="M450 248V287M128 287H773" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="401" y="256" width="98" height="25" rx="7" fill="#0c1320" stroke="none" />
+<text x="450" y="274" text-anchor="middle" fill="#67e8c0" font-family="ui-monospace, monospace" font-size="15" font-weight="700">ALLOWED</text>
+<path d="M128 287V307" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M128 307m-5 -7 5 7 5 -7" fill="none" stroke="#829bb8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="32" y="311" width="192" height="100" rx="14" fill="#152235" stroke="#67e8c0" />
+<g transform="translate(78 347)">
+<path d="M-12 -10 -2 0 -12 10M2 10H14" fill="none" stroke="#67e8c0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="147" y="354" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="21" font-weight="700">Bash</text>
+<text x="128" y="390" text-anchor="middle" fill="#bdcde1" font-family="system-ui, sans-serif" font-size="16" font-weight="400">Run a command</text>
+<path d="M128 411V449" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M343 287V307" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M343 307m-5 -7 5 7 5 -7" fill="none" stroke="#829bb8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="247" y="311" width="192" height="100" rx="14" fill="#152235" stroke="#85c6ff" />
+<g transform="translate(293 347)">
+<path d="M-13 12Q-12 2 0 2T13 12 M-6 -7a6 6 0 1 0 12 0a6 6 0 1 0 -12 0" fill="none" stroke="#85c6ff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="362" y="354" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="21" font-weight="700">Agent</text>
+<text x="343" y="390" text-anchor="middle" fill="#bdcde1" font-family="system-ui, sans-serif" font-size="16" font-weight="400">One fresh worker</text>
+<path d="M343 411V449" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M558 287V307" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M558 307m-5 -7 5 7 5 -7" fill="none" stroke="#829bb8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="462" y="311" width="192" height="100" rx="14" fill="#152235" stroke="#c0a5ff" />
+<g transform="translate(508 347)">
+<path d="M-12 9 0 -10 12 9Z" fill="none" stroke="#c0a5ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="0" cy="-10" r="4" fill="#c0a5ff"/>
+<circle cx="-12" cy="9" r="4" fill="#c0a5ff"/>
+<circle cx="12" cy="9" r="4" fill="#c0a5ff"/>
+</g>
+<text x="577" y="354" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="21" font-weight="700">Swarm</text>
+<text x="558" y="390" text-anchor="middle" fill="#bdcde1" font-family="system-ui, sans-serif" font-size="16" font-weight="400">Coordinate tasks</text>
+<path d="M558 411V449" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M773 287V307" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M773 307m-5 -7 5 7 5 -7" fill="none" stroke="#829bb8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="677" y="311" width="192" height="100" rx="14" fill="#152235" stroke="#ffbb7a" />
+<g transform="translate(723 347)">
+<path d="M-7 -13H7M-4 -13V-3L-13 10Q-14 13 -10 13H10Q14 13 13 10L4 -3V-13M-8 4H8" fill="none" stroke="#ffbb7a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="2" cy="8" r="1.6" fill="#ffbb7a"/>
+<circle cx="-1" cy="0" r="1.5" fill="#ffbb7a"/>
+</g>
+<text x="792" y="354" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="21" font-weight="700">Cook</text>
+<text x="773" y="390" text-anchor="middle" fill="#bdcde1" font-family="system-ui, sans-serif" font-size="16" font-weight="400">Test ideas</text>
+<path d="M773 411V449" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M128 449H773" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M773 449H867Q883 449 883 433V190Q883 174 867 174H639Q622 174 622 157" fill="none" stroke="#67e8c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M622 157m-5 7 5 -7 5 7" fill="none" stroke="#67e8c0" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="296" y="430" width="308" height="38" rx="19" fill="#143332" stroke="#67e8c0" />
+<text x="450" y="455" text-anchor="middle" fill="#67e8c0" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Command result or report</text>
+</svg>

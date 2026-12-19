@@ -33,23 +33,7 @@ cd ~/Projects/llama.cpp
 
 Koji runs in the directory where you launch it. The main model can answer directly or call one of four native tools at a time: `bash(command)`, `agent(task, tier)`, `swarm(task)` or `cook(task)`. After each result, it can check the evidence, take another step or answer you.
 
-```mermaid
-flowchart TD
-    User["Your task or correction"] --> Main["Main conversation · Astra"]
-    Main -->|Ready| Answer["Answer in the terminal"]
-    Main -->|Tool call| Gate{"Approval policy"}
-    Gate -->|Denied| Main
-    Gate -->|Allowed| Dispatch{"Which tool?"}
-    Dispatch --> Bash["Bash · run a command"]
-    Dispatch --> Agent["Agent · one worker"]
-    Dispatch --> Swarm["Swarm · coordinated tasks"]
-    Dispatch --> Cook["Cook · three passes"]
-    Bash --> Result["Bounded output or report"]
-    Agent --> Result
-    Swarm --> Result
-    Cook --> Result
-    Result --> Main
-```
+![Astra can answer directly or propose a tool. Approved calls return bounded output or a report to the conversation.](docs/diagrams/architecture.svg)
 
 **Bash** is the only tool that runs shell commands. Each call starts a fresh shell. If no installed command fits, Koji can write a focused script in `$KOJI_TMP` and reuse it across calls. The three delegation tools take task descriptions, not shell syntax.
 
@@ -73,18 +57,7 @@ Use `/agent TASK` for a focused investigation. State the goal and constraints in
 ./koji-code agent --tier small "Trace the parser entry point and identify repeated work. Cite file locations. Do not edit."
 ```
 
-```mermaid
-sequenceDiagram
-    participant M as Main conversation
-    participant W as Fresh worker
-    participant B as Bash
-    M->>W: Self-contained task and tier
-    loop Until the worker has evidence
-        W->>B: Inspect files or run checks
-        B-->>W: Command result
-    end
-    W-->>M: Final report, not the tool transcript
-```
+![The main conversation sends a task and tier to a fresh worker. The worker uses Bash and returns only its final report.](docs/diagrams/agent.svg)
 
 The worker gets a separate conversation and scratch directory, but **shares the checkout**. Its file edits are visible to the parent. An explicit Agent command goes straight to the worker without a planning request.
 
@@ -96,21 +69,7 @@ Use `/swarm TASK` when work can be split into independently verifiable parts. Th
 ./koji-code swarm "Remove repeated parsing, preserve the public API, and verify backward compatibility."
 ```
 
-```mermaid
-flowchart TD
-    Plan["Planner · goal and prior chat"] --> A["Read · trace callers"]
-    Plan --> B["Read · find compatibility tests"]
-    Plan --> C["Read · review documented behavior"]
-    A --> Edit["Edit · remove repeated parsing"]
-    B --> Edit
-    Edit --> Check{"Verify · run compatibility tests"}
-    Check -->|PASS| Follow["Edit · update the example"]
-    Check -->|FAIL| Block["Block dependent edit"]
-    Follow --> Review["Fresh integration reviewer"]
-    Block --> Review
-    C --> Review
-    Review --> Report["One report with evidence and unresolved issues"]
-```
+![The planner splits a parser change into parallel reads, an exclusive edit and verification. Failure blocks the dependent edit but not independent work. A fresh reviewer checks the result.](docs/diagrams/swarm.svg)
 
 - **Concurrency:** A plan contains up to eight tasks. Up to three independent read or verification **model requests** can overlap. Bash commands and approvals stay serial. Edits run exclusively.
 - **Context:** Each worker starts fresh with the goal, its assignment and reports from direct prerequisites. Workers do not inherit one another's transcripts. The final reviewer starts fresh with the goal, plan and reports.
@@ -124,13 +83,7 @@ Use `/cook TASK` when you need to compare alternatives against a measurable base
 ./koji-code --ask cook --max-turns 30 "Reduce parser startup time by 5x without changing its output."
 ```
 
-```mermaid
-flowchart TD
-    Goal["Goal and constraints"] --> Baseline["1. Measure · establish a baseline before editing"]
-    Baseline --> Trials["2. Experiment · compare approaches and implement"]
-    Trials --> Verify["3. Challenge · check regressions and remeasure"]
-    Verify --> Report["Before and after, tradeoffs and unmet goals"]
-```
+![Measure a baseline, compare approaches, then test the chosen solution and report measured changes. All passes share one conversation.](docs/diagrams/cook.svg)
 
 Each pass can take multiple model requests. The final pass can refine and retest the solution within the remaining budget. The default **100× is a target, not a guarantee**. Specify a different target or give a qualitative goal such as “make setup work from a clean checkout.” For qualitative work, Koji defines acceptance checks and reports the results.
 
@@ -140,16 +93,7 @@ All three modes consume API requests. `--max-turns` covers the whole task, inclu
 
 The Swarm planner assesses each node separately. For `agent` calls, the main model chooses the tier as part of the call. Both are instructed to pick the smallest capable tier. Koji maps the chosen tier to a model and reasoning effort without an extra classification request.
 
-```mermaid
-flowchart LR
-    Main["Main model · one assignment"] --> Tier{"Worker tier"}
-    Plan["Swarm planner · each node"] --> Tier
-    CLI["Explicit Agent · --tier"] --> Tier
-    Tier -->|tiny| Nano["GPT-5 Nano · low"]
-    Tier -->|small| Mini["GPT-5 Mini · low"]
-    Tier -->|medium| Standard["GPT-6.3 Astra · medium"]
-    Tier -->|large| Hard["GPT-6.3 Astra · high"]
-```
+![The main model, Swarm planner or explicit Agent command selects a tier. Tiny routes to Nano, small to Mini, medium and large to Astra.](docs/diagrams/routing.svg)
 
 | Tier | Model | Reasoning effort | Typical assignment |
 | --- | --- | --- | --- |

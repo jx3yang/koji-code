@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="400" viewBox="0 0 900 400" role="img" aria-labelledby="title desc">
+<title id="title">Model routing  /  Per task</title>
+<desc id="desc">The main model, Swarm planner or explicit Agent command selects a tier. Tiny routes to Nano, small to Mini, medium and large to Astra.</desc>
+<defs>
+  <linearGradient id="sky" x2="1" y2="1"><stop stop-color="#18283e"/><stop offset="0.6" stop-color="#0c1320"/></linearGradient>
+  <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="0.9" fill="#809cc3" opacity="0.16"/></pattern>
+</defs>
+<rect x="1" y="1" width="898" height="398" rx="22" fill="url(#sky)" stroke="#344761" />
+<rect x="2" y="2" width="896" height="396" rx="21" fill="url(#grid)" stroke="none" />
+<path d="M34 44l8 -15" fill="none" stroke="#85c6ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M43 44l8 -15" fill="none" stroke="#85c6ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M52 44l8 -15" fill="none" stroke="#85c6ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+<text x="81" y="44" text-anchor="start" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="23" font-weight="700">Model routing  /  Per task</text>
+<text x="795" y="42" text-anchor="middle" fill="#85c6ff" font-family="ui-monospace, monospace" font-size="15" font-weight="700">KOJI  /  05</text>
+<path d="M32 68H868" fill="none" stroke="#344761" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="32" y="92" width="210" height="56" rx="14" fill="#152235" stroke="#344761" />
+<text x="137.0" y="126.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Main model</text>
+<path d="M242 120H270" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="32" y="207" width="210" height="56" rx="14" fill="#152235" stroke="#344761" />
+<text x="137.0" y="241.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Swarm planner</text>
+<path d="M242 235H270" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="32" y="322" width="210" height="56" rx="14" fill="#152235" stroke="#344761" />
+<text x="137.0" y="356.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Agent --tier</text>
+<path d="M242 350H270" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M270 120V350" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M270 235H305" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M305 235m-7 -5 7 5 -7 5" fill="none" stroke="#829bb8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="309" y="191" width="138" height="88" rx="14" fill="#152235" stroke="#85c6ff" />
+<text x="378.0" y="241.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="22" font-weight="700">Tier</text>
+<path d="M447 235H482M482 123V348" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M482 123H507" fill="none" stroke="#67e8c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M507 123m-7 -5 7 5 -7 5" fill="none" stroke="#67e8c0" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="511" y="93" width="357" height="60" rx="14" fill="#152235" stroke="#344761" />
+<rect x="525" y="104" width="83" height="38" rx="9" fill="#0c1320" stroke="none" />
+<text x="566" y="128" text-anchor="middle" fill="#67e8c0" font-family="ui-monospace, monospace" font-size="15" font-weight="700">tiny</text>
+<text x="624" y="129" text-anchor="start" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="17" font-weight="700">GPT-5 Nano</text>
+<text x="811" y="128" text-anchor="middle" fill="#67e8c0" font-family="system-ui, sans-serif" font-size="16" font-weight="700">low</text>
+<path d="M482 198H507" fill="none" stroke="#85c6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M507 198m-7 -5 7 5 -7 5" fill="none" stroke="#85c6ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="511" y="168" width="357" height="60" rx="14" fill="#152235" stroke="#344761" />
+<rect x="525" y="179" width="83" height="38" rx="9" fill="#0c1320" stroke="none" />
+<text x="566" y="203" text-anchor="middle" fill="#85c6ff" font-family="ui-monospace, monospace" font-size="15" font-weight="700">small</text>
+<text x="624" y="204" text-anchor="start" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="17" font-weight="700">GPT-5 Mini</text>
+<text x="811" y="203" text-anchor="middle" fill="#85c6ff" font-family="system-ui, sans-serif" font-size="16" font-weight="700">low</text>
+<path d="M482 273H507" fill="none" stroke="#c0a5ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M507 273m-7 -5 7 5 -7 5" fill="none" stroke="#c0a5ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="511" y="243" width="357" height="60" rx="14" fill="#152235" stroke="#344761" />
+<rect x="525" y="254" width="83" height="38" rx="9" fill="#0c1320" stroke="none" />
+<text x="566" y="278" text-anchor="middle" fill="#c0a5ff" font-family="ui-monospace, monospace" font-size="15" font-weight="700">medium</text>
+<text x="624" y="279" text-anchor="start" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="17" font-weight="700">GPT-6.3 Astra</text>
+<text x="811" y="278" text-anchor="middle" fill="#c0a5ff" font-family="system-ui, sans-serif" font-size="16" font-weight="700">medium</text>
+<path d="M482 348H507" fill="none" stroke="#ffbb7a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M507 348m-7 -5 7 5 -7 5" fill="none" stroke="#ffbb7a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="511" y="318" width="357" height="60" rx="14" fill="#152235" stroke="#344761" />
+<rect x="525" y="329" width="83" height="38" rx="9" fill="#0c1320" stroke="none" />
+<text x="566" y="353" text-anchor="middle" fill="#ffbb7a" font-family="ui-monospace, monospace" font-size="15" font-weight="700">large</text>
+<text x="624" y="354" text-anchor="start" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="17" font-weight="700">GPT-6.3 Astra</text>
+<text x="811" y="353" text-anchor="middle" fill="#ffbb7a" font-family="system-ui, sans-serif" font-size="16" font-weight="700">high</text>
+</svg>
