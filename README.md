@@ -2,7 +2,7 @@
 
 Koji is a terminal coding agent for Linux and WSL. It can run commands, send a focused task to a fresh worker, coordinate a team, or test competing solutions against a baseline. It needs only Python 3.11+ and Bash to run.
 
-[Quick start](#start) · [Architecture](#how-koji-works) · [Agent](#agent) · [Zerg](#zerg) · [Cook](#cook) · [Model routing](#worker-models-and-effort) · [Screenshots and steering](#terminal-and-recovery) · [Resume](#resume)
+[Quick start](#start) · [Architecture](#how-koji-works) · [Agent](#agent) · [Zerg](#zerg) · [Offline demo](#operation-second-hatchery) · [Cook](#cook) · [Model routing](#worker-models-and-effort) · [Screenshots and steering](#terminal-and-recovery) · [Resume](#resume)
 
 ## Start
 
@@ -84,6 +84,19 @@ Zerg uses StarCraft names for the roles you see in the terminal. The number afte
 - **Concurrency:** A plan contains up to eight tasks. Up to three independent read or verification **model requests** can overlap. Bash commands and approvals stay serial. Edits run exclusively.
 - **Context:** Each worker starts fresh with the goal, its assignment and reports from direct prerequisites. Workers do not inherit one another's transcripts. The Cerebrate starts fresh with the goal, plan and reports.
 - **Failure:** Failed checks block dependent work, not unrelated branches. Read the report for failed or blocked tasks even if the CLI exits normally.
+
+#### Operation: Second Hatchery
+
+**StarCraft-inspired offline demo.** Establish a second base before the Terran patrol returns. From the repository root, run either mission without an API key:
+
+```bash
+python3 -m examples.zerg                 # 350 minerals: expand
+python3 -m examples.zerg --minerals 250  # 50 minerals short: hold position
+```
+
+The Overmind dispatches two Overlords in parallel: one scouts the expansion site, the other checks the mineral reserve. With at least 300 minerals, a Drone morphs into a Hatchery and an Overseer checks for larvae. Otherwise, Koji blocks both tasks and the Cerebrate reports how much more to mine.
+
+The demo uses Koji’s real Zerg scheduler with scripted model responses. It makes no API requests, runs no Bash commands and keeps the mission state in memory.
 
 ### Cook
 
