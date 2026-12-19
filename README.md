@@ -87,6 +87,8 @@ Zerg uses StarCraft names for the roles you see in the terminal. The number afte
 
 #### Operation: Second Hatchery
 
+![A Zerg Overlord drifts across a copper moon above a spined Hatchery and a field of blue mineral crystals.](docs/diagrams/second-hatchery.svg)
+
 **StarCraft-inspired offline demo.** Establish a second base before the Terran patrol returns. From the repository root, run either mission without an API key:
 
 ```bash

@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 540" width="1200" height="540" role="img" aria-labelledby="title desc">
+<title id="title">Second Hatchery — a Zerg colony at dusk</title>
+<desc id="desc">An Overlord trails its tendrils across a copper moon. Beneath it a spined purple Hatchery rises from the creep, surrounded by glowing green sacs and blue mineral crystals.</desc>
+<defs>
+  <linearGradient id="sky" x2="0" y2="1">
+    <stop stop-color="#140f33"/><stop offset=".27" stop-color="#673569"/><stop offset=".53" stop-color="#ee7064"/><stop offset=".69" stop-color="#ffbc75"/><stop offset="1" stop-color="#472048"/>
+  </linearGradient>
+  <radialGradient id="halo"><stop stop-color="#ffd68a"/><stop offset=".48" stop-color="#ff8455" stop-opacity=".7"/><stop offset="1" stop-color="#f44c69" stop-opacity="0"/></radialGradient>
+  <linearGradient id="moon" x2=".2" y2="1"><stop stop-color="#ed866b"/><stop offset=".7" stop-color="#ffda8e"/><stop offset="1" stop-color="#fff6be"/></linearGradient>
+  <linearGradient id="shell" x2=".7" y2="1"><stop stop-color="#ffb071"/><stop offset=".19" stop-color="#c85876"/><stop offset=".48" stop-color="#703465"/><stop offset=".78" stop-color="#341941"/><stop offset="1" stop-color="#120d27"/></linearGradient>
+  <linearGradient id="bone" x2=".83" y2=".44"><stop stop-color="#ffd48b"/><stop offset=".32" stop-color="#c26861"/><stop offset=".7" stop-color="#632c51"/><stop offset="1" stop-color="#24132e"/></linearGradient>
+  <radialGradient id="sac" cx=".38" cy=".38" r=".64"><stop stop-color="#faffb5"/><stop offset=".35" stop-color="#b6ed46"/><stop offset=".69" stop-color="#4d9c39"/><stop offset="1" stop-color="#163239"/></radialGradient>
+  <radialGradient id="glow"><stop stop-color="#25cfff" stop-opacity=".65"/><stop offset="1" stop-color="#336aff" stop-opacity="0"/></radialGradient>
+  <pattern id="stars" width="241" height="133" patternUnits="userSpaceOnUse" fill="#ffddbc">
+    <circle cx="36" cy="54" r="1"/><circle cx="152" cy="18" r=".8"/><circle cx="221" cy="106" r="1.3"/><circle cx="113" cy="84" r=".6"/><circle cx="184" cy="67" r=".7"/><circle cx="61" cy="120" r=".6"/>
+  </pattern>
+  <!-- Chitin plates and the gas bladder of a drifting Overlord. -->
+  <g id="overlord">
+    <g fill="#1b102c">
+      <path d="M-61 8C-91 47-46 73-84 115Q-53 96-60 62T-39 14M-43 18C-39 59-94 97-36 151C-77 94-17 69-22 25M-9 27C-40 81 16 92-22 141C24 101-21 72 10 26M17 16C13 70 52 78 14 124C65 78 27 62 38 15M45 9Q37 57 73 82Q46 45 65 1"/>
+      <path d="M-76 7Q-106 24-119 58L-98 34L-91 54Q-84 30-58 22M-69-9L-103-34L-84 0L-122-7L-86 17L-55 20M-41-29L-46-69L-17-42L8-77L14-39L72-69L50-23L114-33L69 2L96 11L42 26L6 47L-56 34L-90 6Z"/>
+    </g>
+    <path fill="url(#shell)" stroke="#25132e" stroke-width="5" d="M-81-1Q-65-53-12-49Q44-56 78-9Q56 36 4 39Q-67 40-81-1Z"/>
+    <path fill="#341636" d="M-72 4Q-49-23-23-26L-49-6Q-14-22 17-23L-14-7L42-20L22-4L66-13L43 20L-1 39L-57 27Z"/>
+    <path fill="#e68970" d="M-65-21Q-52-50-6-45Q-35-42-65-21M-20-29L10-44L37-36L12-38Z"/>
+    <path fill="#160f26" d="M-85-2L-53-18L-59 10L-32 4L-46 32L-75 19L-93 28Z"/>
+    <path fill="#caff68" d="M-82 3L-68 0L-75 7ZM-66 6L-60 4L-64 9Z"/>
+    <path fill="url(#sac)" d="M-33 13Q-16 0-6 11L-18 28Q-32 27-33 13M-2 11Q14 0 25 6L13 24L-4 28ZM30 5L54-4L41 13L24 20Z"/>
+    <path fill="#f79867" d="M-46-69L-29-46L-41-50ZM8-77L5-50L-3-53ZM72-69L49-42L36-39Z"/>
+  </g>
+  <g id="horn">
+    <path fill="url(#bone)" stroke="#190e29" stroke-width="5" d="M0 0Q-67-61-49-162Q-33-74 42-31L45 14Z"/>
+    <path fill="#ffb678" d="M-49-162Q-44-96-11-57Q-40-74-49-162"/>
+    <path fill="#341633" d="M-44-71L-18-57L-38-60M-32-43L2-30L-25-32M-14-19L24-8L-6-10"/>
+  </g>
+  <g id="lobe">
+    <path fill="url(#shell)" stroke="#1a102c" stroke-width="6" d="M-65 0Q-82-53-48-94L-58-128L-24-115Q-4-136 20-120L54-137L46-104Q85-61 57-4L8 16Z"/>
+    <path fill="#27162f" d="M-47-39Q-56-83-12-102L32-90L50-40L13-6L-31-13Z"/>
+    <ellipse cy="-58" rx="33" ry="40" fill="url(#sac)"/>
+    <path fill="#361a3b" d="M-58-92Q-23-77-7-37L-36-68L-62-65M53-94Q21-84 5-53L28-71L57-70M-50-48L-20-32L4-36L-29-22ZM45-54L17-32L-2-22L29-26Z"/>
+    <path fill="url(#shell)" d="M-62-18Q-13-2 54-29L31 2L6 22L-24 3Z"/>
+  </g>
+  <g id="crystal">
+    <path fill="#2658cc" stroke="#111337" stroke-width="3" d="M-14 0L-24-70L-6-104L14-83L19-16L9 3Z"/>
+    <path fill="#65efff" d="M-24-70L-6-104L-2-67L-5-9Z"/><path fill="#ecffff" d="M-6-104L14-83L-2-67Z"/>
+    <path fill="#209cff" d="M-2-67L14-83L7-31L-5-9Z"/><path fill="#3544aa" d="M-24-70L-5-9L-15-2Z"/>
+  </g>
+  <g id="minerals">
+    <ellipse cy="-52" rx="149" ry="114" fill="url(#glow)"/>
+    <use xlink:href="#crystal" transform="translate(-26) rotate(-34) scale(.8)"/><use xlink:href="#crystal" transform="translate(22) rotate(24)"/>
+    <use xlink:href="#crystal" transform="rotate(-6) scale(1.13)"/><use xlink:href="#crystal" transform="translate(-18 10) rotate(-17) scale(.66)"/><use xlink:href="#crystal" transform="translate(18 9) rotate(38) scale(.54)"/>
+  </g>
+</defs>
+<!-- A broken cloud belt, a copper moon and the ridges of the natural expansion. -->
+<path fill="url(#sky)" d="M0 0H1200V540H0Z"/>
+<path fill="url(#stars)" opacity=".7" d="M0 0H1200V245H0Z"/>
+<circle cx="335" cy="211" r="370" fill="url(#halo)"/>
+<circle cx="335" cy="211" r="153" fill="url(#moon)" stroke="#ffdfa5" stroke-width="3"/>
+<path fill="#ef956c" opacity=".46" d="M214 120L295 110L315 128L397 130L281 142L227 129L202 136ZM444 105L413 113L371 94L426 92ZM202 278L256 286L279 305L354 317L293 338L229 314Z"/>
+<path fill="#f78877" opacity=".66" d="M0 139L136 162L170 177L275 190L141 187L0 166ZM352 228L527 201L563 181L765 163L625 202L491 222ZM0 255L204 265L264 280L90 275Z"/>
+<path fill="#82395f" d="M0 320L90 293L141 310L237 282L312 326L382 310L441 322L538 276L581 301L655 226L683 240L718 197L840 296L1060 140L1200 211V444H0Z"/>
+<path fill="#532650" d="M0 196L52 231L91 220L124 276L169 260L214 330L298 337L358 362L465 316L482 334L539 313L584 324L621 273L649 267L674 204L686 273L739 267L852 339L988 264L1077 210L1114 134L1130 159L1154 83L1200 45V456H0Z"/>
+<path fill="#291839" d="M0 97L31 121L71 253L91 237L130 301L131 335L229 375L346 389L429 357L470 370L524 354L592 370L764 324L1019 341L1087 285L1128 269L1176 160L1200 146V540H0Z"/>
+<path fill="#b74f69" d="M31 121L71 253L52 230ZM91 237L130 301L96 274L86 288ZM1176 160L1128 269L1169 221Z"/>
+<use xlink:href="#overlord" transform="translate(534 195) scale(.29)"/>
+<use xlink:href="#overlord" transform="translate(609 161) scale(.17)"/>
+<use xlink:href="#overlord" transform="translate(318 158) rotate(-7) scale(1.06)"/>
+<!-- Creep, radial roots, horns and brood chambers. -->
+<path fill="#462048" d="M0 430Q241 369 426 405Q605 369 817 357L1200 330V540H0Z"/>
+<path fill="#190f2a" d="M0 456L200 403L393 427L633 390L832 361L1200 388V540H0Z"/>
+<g fill="none" stroke="#71315d" stroke-width="6">
+  <path d="M846 394Q645 383 539 431T241 458M782 397Q713 438 575 445T410 525M861 419Q785 447 763 513M901 413Q972 490 1135 468M960 395L1158 421"/>
+  <path stroke-width="3" d="M571 444L517 475L456 483M690 429L630 465L612 514M782 470L692 490L667 518M998 462L1038 506M437 452L346 495"/>
+</g>
+<use xlink:href="#minerals" transform="translate(503 395) scale(.45)"/>
+<g transform="translate(857 404)">
+  <ellipse rx="270" ry="43" fill="#100d21"/>
+  <use xlink:href="#horn" transform="translate(-126 -57) rotate(-30) scale(1.12)"/>
+  <use xlink:href="#horn" transform="translate(135 -53) scale(-1 1) rotate(-32)"/>
+  <use xlink:href="#horn" transform="translate(-61 -128) rotate(-12) scale(1.15)"/>
+  <use xlink:href="#horn" transform="translate(62 -125) scale(-1 1) rotate(-10) scale(1.2)"/>
+  <path fill="url(#shell)" stroke="#1b0c26" stroke-width="7" d="M-244 0L-183-56L-140-133L-91-145L-66-196L-34-207L-7-264L14-215L60-186L105-169L125-126L166-110L208-39L263 6L24 34Z"/>
+  <path fill="#301439" d="M-139-114L-89-157L-48-160L-15-209L-14-144L30-182L72-152L110-97L87-35L-90-27Z"/>
+  <path fill="url(#shell)" d="M-95-163L-47-193L-2-211L54-185L95-142L25-161L-4-138L-38-165Z"/>
+  <use xlink:href="#lobe" transform="translate(-125 -13) rotate(-22) scale(.91)"/>
+  <use xlink:href="#lobe" transform="translate(125 -13) rotate(22) scale(.91)"/>
+  <use xlink:href="#lobe" transform="translate(0 -14) scale(1.29 1.13)"/>
+  <use xlink:href="#horn" transform="translate(-183 2) rotate(-52) scale(.75)"/>
+  <use xlink:href="#horn" transform="translate(183 2) scale(-1 1) rotate(-52) scale(.75)"/>
+  <use xlink:href="#horn" transform="translate(-58 7) rotate(-8) scale(.82)"/>
+  <use xlink:href="#horn" transform="translate(58 7) scale(-1 1) rotate(-8) scale(.82)"/>
+  <path fill="url(#shell)" stroke="#1d0e2d" stroke-width="5" d="M-209 2L-137-28L-77-19L-34-33L0-15L34-33L77-19L137-28L209 2L150-7L116 22L81 12L51 39L0 23L-51 39L-81 12L-116 22L-150-7Z"/>
+</g>
+<!-- Foreground mineral line -->
+<path fill="#0b0a1e" d="M0 335L42 365L83 354L109 412L194 452L247 428L296 474L348 465L399 495L474 482L581 526L712 504L801 519L914 499L965 511L1028 466L1076 478L1145 409L1200 392V540H0Z"/>
+<use xlink:href="#minerals" transform="translate(1126 468) scale(.75)"/>
+<use xlink:href="#minerals" transform="translate(278 492) scale(.84)"/>
+<use xlink:href="#minerals" transform="translate(124 486) scale(1.51)"/>
+<path fill="#100d25" d="M0 406L45 449L81 442L105 468L140 451L175 485L212 475L227 497L285 486L308 506L369 494L502 540H0ZM977 540L1067 483L1106 491L1144 445L1163 455L1200 417V540Z"/>
+<path fill="#3a346b" d="M45 449L81 442L105 468L77 451ZM105 468L140 451L175 485L135 461ZM227 497L285 486L308 506L279 494ZM1106 491L1144 445L1163 455L1145 453Z"/>
+</svg>
