@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="640" viewBox="0 0 900 640" role="img" aria-labelledby="title desc">
 <title id="title">Zerg  /  Dependency graph</title>
-<desc id="desc">The planner splits a parser change into parallel reads, an exclusive edit and verification. Failure blocks the dependent edit but not independent work. A fresh reviewer checks the result.</desc>
+<desc id="desc">The Overmind splits a parser change into parallel reads, an exclusive edit and verification. Failure blocks the dependent edit but not independent work. The Cerebrate checks the result.</desc>
 <defs>
   <linearGradient id="sky" x2="1" y2="1"><stop stop-color="#18283e"/><stop offset="0.6" stop-color="#0c1320"/></linearGradient>
   <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="0.9" fill="#809cc3" opacity="0.16"/></pattern>
@@ -14,33 +14,33 @@
 <text x="795" y="42" text-anchor="middle" fill="#c0a5ff" font-family="ui-monospace, monospace" font-size="15" font-weight="700">KOJI  /  03</text>
 <path d="M32 68H868" fill="none" stroke="#344761" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
 <rect x="278" y="90" width="344" height="68" rx="14" fill="#152235" stroke="#c0a5ff" />
-<text x="450.0" y="120.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="19" font-weight="700">Zerg planner</text>
+<text x="450.0" y="120.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="19" font-weight="700">Overmind · Plan</text>
 <text x="450.0" y="144.0" text-anchor="middle" fill="#bdcde1" font-family="system-ui, sans-serif" font-size="16" font-weight="400">Assign tasks, tiers and dependencies</text>
 <path d="M450 158V178M161 178H739" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 <path d="M161 178V195" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 <path d="M161 195m-5 -7 5 7 5 -7" fill="none" stroke="#829bb8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
 <rect x="33" y="199" width="256" height="70" rx="14" fill="#152235" stroke="#85c6ff" />
-<text x="161" y="224" text-anchor="middle" fill="#85c6ff" font-family="ui-monospace, monospace" font-size="15" font-weight="700">READ  /  A</text>
+<text x="161" y="224" text-anchor="middle" fill="#85c6ff" font-family="ui-monospace, monospace" font-size="15" font-weight="700">OVERLORD  /  READ  A</text>
 <text x="161" y="252" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="20" font-weight="700">Trace callers</text>
 <path d="M450 178V195" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 <path d="M450 195m-5 -7 5 7 5 -7" fill="none" stroke="#829bb8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
 <rect x="322" y="199" width="256" height="70" rx="14" fill="#152235" stroke="#85c6ff" />
-<text x="450" y="224" text-anchor="middle" fill="#85c6ff" font-family="ui-monospace, monospace" font-size="15" font-weight="700">READ  /  B</text>
+<text x="450" y="224" text-anchor="middle" fill="#85c6ff" font-family="ui-monospace, monospace" font-size="15" font-weight="700">OVERLORD  /  READ  B</text>
 <text x="450" y="252" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="20" font-weight="700">Find tests</text>
 <path d="M739 178V195" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 <path d="M739 195m-5 -7 5 7 5 -7" fill="none" stroke="#829bb8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
 <rect x="611" y="199" width="256" height="70" rx="14" fill="#152235" stroke="#85c6ff" />
-<text x="739" y="224" text-anchor="middle" fill="#85c6ff" font-family="ui-monospace, monospace" font-size="15" font-weight="700">READ  /  C</text>
+<text x="739" y="224" text-anchor="middle" fill="#85c6ff" font-family="ui-monospace, monospace" font-size="15" font-weight="700">OVERLORD  /  READ  C</text>
 <text x="739" y="252" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="20" font-weight="700">Review docs</text>
 <path d="M161 269V289H450V269" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 <path d="M305 289V307" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 <path d="M305 307m-5 -7 5 7 5 -7" fill="none" stroke="#829bb8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
 <rect x="93" y="311" width="424" height="54" rx="14" fill="#152235" stroke="#c0a5ff" />
-<text x="305.0" y="344.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Edit  ·  Remove repeated parsing</text>
+<text x="305.0" y="344.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Drone · Remove repeated parsing</text>
 <path d="M305 365V389" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 <path d="M305 389m-5 -7 5 7 5 -7" fill="none" stroke="#829bb8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
 <rect x="93" y="393" width="424" height="54" rx="14" fill="#152235" stroke="#ffbb7a" />
-<text x="305.0" y="426.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Verify  ·  Run compatibility tests</text>
+<text x="305.0" y="426.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Overseer · Verify compatibility</text>
 <path d="M305 447V463M161 463H450" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 <path d="M161 463V492" fill="none" stroke="#67e8c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 <path d="M161 492m-5 -7 5 7 5 -7" fill="none" stroke="#67e8c0" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
@@ -61,5 +61,5 @@
 <text x="739" y="415" text-anchor="middle" fill="#85c6ff" font-family="system-ui, sans-serif" font-size="17" font-weight="700">Independent</text>
 <text x="739" y="437" text-anchor="middle" fill="#bdcde1" font-family="system-ui, sans-serif" font-size="17" font-weight="400">report</text>
 <rect x="93" y="582" width="532" height="44" rx="14" fill="#152235" stroke="#67e8c0" />
-<text x="359.0" y="610.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Fresh reviewer  →  Integration report</text>
+<text x="359.0" y="610.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Cerebrate  →  Integration report</text>
 </svg>

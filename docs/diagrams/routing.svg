@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="400" viewBox="0 0 900 400" role="img" aria-labelledby="title desc">
 <title id="title">Model routing  /  Per task</title>
-<desc id="desc">The main model, Zerg planner or explicit Agent command selects a tier. Tiny routes to Nano, small to Mini, medium and large to Astra.</desc>
+<desc id="desc">The main model, Overmind or explicit Agent command selects a tier. Tiny routes to Nano, small to Mini, medium and large to Astra.</desc>
 <defs>
   <linearGradient id="sky" x2="1" y2="1"><stop stop-color="#18283e"/><stop offset="0.6" stop-color="#0c1320"/></linearGradient>
   <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="0.9" fill="#809cc3" opacity="0.16"/></pattern>
@@ -17,7 +17,7 @@
 <text x="137.0" y="126.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Main model</text>
 <path d="M242 120H270" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 <rect x="32" y="207" width="210" height="56" rx="14" fill="#152235" stroke="#344761" />
-<text x="137.0" y="241.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Zerg planner</text>
+<text x="137.0" y="241.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Overmind</text>
 <path d="M242 235H270" fill="none" stroke="#829bb8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 <rect x="32" y="322" width="210" height="56" rx="14" fill="#152235" stroke="#344761" />
 <text x="137.0" y="356.0" text-anchor="middle" fill="#f2f7ff" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Agent --tier</text>

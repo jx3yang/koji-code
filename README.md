@@ -63,17 +63,27 @@ The worker gets a separate conversation and scratch directory, but **shares the 
 
 ### Zerg
 
-Use `/zerg TASK` when work can be split into independently verifiable parts. The planner sees prior chat and assigns each task a [worker tier](#worker-models-and-effort), a role and any prerequisites. For example, a parser change could follow this plan:
+Use `/zerg TASK` when work can be split into independently verifiable parts. The **Overmind** (planner) sees prior chat and assigns each task a [worker tier](#worker-models-and-effort), a role and any prerequisites. For example, a parser change could follow this plan:
 
 ```bash
 ./koji-code zerg "Remove repeated parsing, preserve the public API, and verify backward compatibility."
 ```
 
-![The planner splits a parser change into parallel reads, an exclusive edit and verification. Failure blocks the dependent edit but not independent work. A fresh reviewer checks the result.](docs/diagrams/zerg.svg)
+![The Overmind splits a parser change into parallel reads, an exclusive edit and verification. Failure blocks the dependent edit but not independent work. The Cerebrate checks the result.](docs/diagrams/zerg.svg)
+
+Zerg uses StarCraft names for the roles you see in the terminal. The number after a worker’s name is its task ID, not its model tier.
+
+| Role | Responsibility |
+| --- | --- |
+| Overmind | Plans the work and assigns dependencies and model tiers. |
+| Overlord (`read`) | Scouts the codebase and reports findings without editing. |
+| Drone (`edit`) | Makes changes while other workers wait. |
+| Overseer (`verify`) | Independently checks prerequisite work and reports `PASS` or `FAIL`. |
+| Cerebrate | Reviews the integrated checkout against the original goal and delivers the final report. |
 
 - **Concurrency:** A plan contains up to eight tasks. Up to three independent read or verification **model requests** can overlap. Bash commands and approvals stay serial. Edits run exclusively.
-- **Context:** Each worker starts fresh with the goal, its assignment and reports from direct prerequisites. Workers do not inherit one another's transcripts. The final reviewer starts fresh with the goal, plan and reports.
-- **Failure:** Failed checks block dependent work, not unrelated branches. The reviewer checks the integrated checkout. Read the report for failed or blocked tasks even if the CLI exits normally.
+- **Context:** Each worker starts fresh with the goal, its assignment and reports from direct prerequisites. Workers do not inherit one another's transcripts. The Cerebrate starts fresh with the goal, plan and reports.
+- **Failure:** Failed checks block dependent work, not unrelated branches. Read the report for failed or blocked tasks even if the CLI exits normally.
 
 ### Cook
 
@@ -91,9 +101,9 @@ All three modes consume API requests. `--max-turns` covers the whole task, inclu
 
 ### Worker models and effort
 
-The Zerg planner assesses each node separately. For `agent` calls, the main model chooses the tier as part of the call. Both are instructed to pick the smallest capable tier. Koji maps the chosen tier to a model and reasoning effort without an extra classification request.
+The Overmind assesses each node separately. For `agent` calls, the main model chooses the tier as part of the call. Both are instructed to pick the smallest capable tier. Koji maps the chosen tier to a model and reasoning effort without an extra classification request.
 
-![The main model, Zerg planner or explicit Agent command selects a tier. Tiny routes to Nano, small to Mini, medium and large to Astra.](docs/diagrams/routing.svg)
+![The main model, Overmind or explicit Agent command selects a tier. Tiny routes to Nano, small to Mini, medium and large to Astra.](docs/diagrams/routing.svg)
 
 | Tier | Model | Reasoning effort | Typical assignment |
 | --- | --- | --- | --- |

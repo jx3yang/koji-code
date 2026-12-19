@@ -66,6 +66,8 @@ Only the bounded report or error returns to the parent as `function_call_output`
 
 The CLI schedules ordinary Responses conversations in-process, never recursive CLI runs. Cook shares one history and scratch directory across baseline, experimental and validation passes. Its measurements, like the evidence in zerg verdicts, are model reports, not independently certified benchmark results.
 
+Zerg displays the planner as Overmind, `read` workers as Overlords, `edit` workers as Drones, `verify` workers as Overseers and the final reviewer as Cerebrate. These labels do not change model prompts, task IDs or checkpoint keys.
+
 Zerg validates a topologically ordered JSON plan before dispatch. Edges must refer to distinct earlier nodes. Only a verifier can directly consume an edit; downstream work depends on its verdict. Leaves are checked at integration. Each worker has a separate history and scratch directory but shares the checkout. Up to three independent read/verify requests overlap in rounds; Bash, approvals and checkpoint writes remain on the terminal thread. Edits occupy a whole batch. Read-only intent is prompted, not enforced. A paused parallel round accepts none of its responses; continuation reissues unfinished work.
 
 Workers must return `PASS` on the first line with evidence beneath. Anything else, including worker API or protocol errors, fails that node. The scheduler blocks descendants and supplies node reports as untrusted data to the final integration check. Planner and integration API or protocol errors stop the workflow and return an error to the caller. Checkpoint errors stop the session. Token counts aggregate returned usage, not charges for lost responses.

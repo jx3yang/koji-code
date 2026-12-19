@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from koji.agent import Agent, AgentError, BASH
 from koji.modes import cook, parse_plan, zerg
@@ -75,7 +75,13 @@ class ModeTests(unittest.TestCase):
 
         self.api.create.side_effect = create
         self.agent.approve.side_effect = lambda cmd: threading.current_thread() is threading.main_thread()
-        zerg(self.agent, "test")
+        with patch("koji.modes.info") as info:
+            zerg(self.agent, "test")
+        log = "\n".join(call.args[0] for call in info.call_args_list)
+        for label in ("Overmind · plan", "Overlord 0 · read", "Drone 2 · edit",
+                      "Overseer 3 · verify · failed", "Cerebrate · integration review"):
+            self.assertIn(label, log)
+        self.assertNotIn("Drone 4", log)
         self.assertEqual(len(set(paths)), 2)
         self.assertEqual(self.agent.approve.call_count, 2)
         self.assertEqual(self.output[-1], "integration report")
