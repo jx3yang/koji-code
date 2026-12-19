@@ -25,6 +25,13 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(result, {"exit_code": 7, "output": f"{self.cwd}|{self.scratch}|failed\n", "timed_out": False})
         self.assertEqual(list(self.scratch.iterdir()), [])
 
+    def test_godebug_is_inherited_only_when_set(self):
+        command = 'printf %s "${GODEBUG-unset}"'
+        with patch.dict(os.environ, clear=True):
+            self.assertEqual(self.shell.run(command)["output"], "unset")
+            os.environ["GODEBUG"] = "netedns0=0,netdns=go"
+            self.assertEqual(self.shell.run(command)["output"], "netedns0=0,netdns=go")
+
     def test_generated_helper_survives_across_calls(self):
         self.shell.run('echo "echo helper" > "$KOJI_TMP/helper.sh"; cd /')
         result = self.shell.run('bash "$KOJI_TMP/helper.sh"; pwd')

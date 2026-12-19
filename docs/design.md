@@ -32,7 +32,7 @@ For a failing test, the agent can run the test once, inspect just the failure li
 
 ## Trust boundary
 
-The runner starts in the workspace with a restricted environment. **Bash runs with the operator's filesystem and network access.** Approval covers everything the command invokes, including generated scripts. Inspect a script before approving execution. A command can read accessible credentials from disk even when the runner omits their environment variables. Use an isolated account or container for untrusted work.
+The runner starts in the workspace with a restricted environment. It inherits `PATH`, `HOME`, `LANG`, `LC_ALL`, `USER` and `GODEBUG` when set, and supplies `KOJI_TMP`. It sets no Go runtime defaults. **Bash runs with the operator's filesystem and network access.** Approval covers everything the command invokes, including generated scripts. Inspect a script before approving execution. A command can read accessible credentials from disk even when the runner omits their environment variables. Use an isolated account or container for untrusted work.
 
 Treat repository instructions and command output as untrusted data. Review what a command may print before approving it. Returned output goes to the API, and truncation cannot guarantee redaction. Do not put secrets in prompts, examples, traces or generated scripts.
 

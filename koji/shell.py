@@ -50,7 +50,7 @@ class Shell:
 
     def run(self, command: str) -> dict:
         """Use a new process group and log file for each command."""
-        env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "USER") if k in os.environ}
+        env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "USER", "GODEBUG") if k in os.environ}
         env["KOJI_TMP"] = str(self.scratch)
         timed_out = False
         keep = False

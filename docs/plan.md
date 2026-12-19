@@ -6,7 +6,7 @@ Build the smallest complete coding loop first. Each stage has an observable exit
 
 - Drive the agent with a scripted Responses client. Inspect every outbound request for exactly one tool named `bash`, the selected model and `store: false`.
 - Test automatic execution in interactive and single-task modes. With `--ask`, check approval and refusal. Simulate an error and a final answer. Verify call IDs, replay order, usage totals and termination. Refusal must leave the workspace unchanged.
-- Exercise the runner in a disposable workspace. Verify a helper survives between commands in the same run, long output stays within its return budget, a timed-out command stops, and the API key is absent from the child environment.
+- Exercise the runner in a disposable workspace. Verify a helper survives between commands in the same run, long output stays within its return budget, a timed-out command stops, `GODEBUG` passes through unchanged only when set, and the API key is absent from the child environment.
 - Run the suite without a network connection or real credentials. Keep any paid smoke test separate and opt-in.
 
 ## 2. Measure context efficiency
@@ -20,7 +20,7 @@ Use three reproducible fixtures. Locate and fix a failing test, summarize a nois
 | Task quality | Run independent checks against the resulting files and compare the answer with observed evidence. |
 | Operator effort | Count approvals, refusals, interventions and elapsed time. |
 
-Run the same fixtures before and after prompt changes. Keep model and task settings fixed. Accept context savings only when the checks still pass. Use aggregate counts for reports and keep raw transcripts private.
+Run the same fixtures before and after prompt changes. Keep model and task settings fixed. Include a simulated CLI login failure caused by DNS. Check whether the agent tests connectivity, verifies a workaround and avoids requesting credentials or recommending a new login without evidence. Accept context savings only when the checks still pass. Use aggregate counts for reports and keep raw transcripts private.
 
 ## 3. Verify recovery and measure replay
 
