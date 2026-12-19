@@ -55,6 +55,16 @@ class SessionTests(unittest.TestCase):
         self.assertNotIn('follow up', newer.read_text())
         self.assertEqual(Session(Path.cwd(), 'fake', resume=True).id, older.stem)
 
+    def test_resume_command_is_last_on_exit_eof_and_interrupt(self):
+        self.cli(['run', 'hello'], [response(message('done'))])
+        saved, = self.root.rglob('*.json')
+        for action, expected in [('/exit', 0), (EOFError(), 0), (KeyboardInterrupt(), 130)]:
+            with self.subTest(action=action), patch('koji.cli.Editor.read', side_effect=[action]):
+                rc, _, log = self.cli(['resume', saved.stem], [])
+                self.assertEqual(rc, expected)
+                self.assertEqual(log.splitlines()[-1], 'Resume: ./koji-code resume ' + saved.stem)
+                self.assertEqual(log.count('./koji-code resume'), 1)
+
     def test_unknown_id_never_falls_back_to_latest(self):
         self.cli(['run', 'first'], [response(message('answer'))])
         saved, = self.root.rglob('*.json')

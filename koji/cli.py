@@ -252,11 +252,14 @@ def main():
                         elapsed = time.monotonic() - started
                         tokens = sum(agent.usage.values()) - before
                         info(f"\n  Worked for {elapsed:.1f}s · {tokens:,} tokens")
+            except (KeyboardInterrupt, EOFError):
+                print("\nStopped.", file=sys.stderr)
+                return 130
             finally:
-                if session.path.is_file():
-                    info(f"Resume: ./koji-code resume {session.id}")
                 u = agent.usage
                 print(f"Session tokens · {u['input_tokens']} in · {u['output_tokens']} out", file=sys.stderr)
+                if session.path.is_file():
+                    info(f"Resume: ./koji-code resume {session.id}")
         return 0
     except (AgentError, ApiError, ValueError, OSError) as exc:
         print("koji-code · " + display(str(exc)), file=sys.stderr)
