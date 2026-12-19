@@ -17,16 +17,20 @@ def display(text):
     return "".join(ch if ch.isprintable() or ch == "\n" else ascii(ch)[1:-1] for ch in text)
 
 
-def approve(command):
+def authorize(command, ask):
+    print("\n  │ " + display(command).replace("\n", "\n  │ "), file=sys.stderr, flush=True)
+    if not ask:
+        return True
     if not sys.stdin.isatty() or not sys.stderr.isatty():
         raise AgentError("Bash approval requires an interactive terminal. No command executed.")
-    print("\n  │ " + display(command).replace("\n", "\n  │ "), file=sys.stderr)
     print("Run as your user and send output to OpenAI? [y/N] ", end="", file=sys.stderr, flush=True)
     return input().strip().lower() in {"y", "yes"}
 
 
 def main():
     parser = argparse.ArgumentParser(prog="koji-code", description="One coding agent. One Bash tool.")
+    parser.add_argument("--ask", action="store_true",
+                        help="confirm each Bash command (default: run automatically as your user)")
     sub = parser.add_subparsers(dest="action")
     sub.add_parser("auth", help="save an API key using a hidden prompt")
     sub.add_parser("doctor", help="check local settings without an API request")
@@ -50,7 +54,11 @@ def main():
         key = load_key()
         api = Responses(key)
         cwd = Path.cwd()
-        print(f"koji-code · {api.model} · {display(str(cwd))}", file=sys.stderr)
+        def approve(command):
+            return authorize(command, args.ask)
+
+        policy = "ask before Bash" if args.ask else "Bash auto-approved"
+        print(f"koji-code · {api.model} · {policy} · {display(str(cwd))}", file=sys.stderr)
         with tempfile.TemporaryDirectory(prefix="koji-") as tmp:
             shell = Shell(cwd, Path(tmp))
             agent = Agent(api, shell, approve, lambda text: print(display(text), flush=True),

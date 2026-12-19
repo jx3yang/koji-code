@@ -20,12 +20,31 @@ class CLITest(unittest.TestCase):
         self.assertEqual(display("a\x1bb\r\u202e"), r"a\x1bb\r\u202e")
 
     @patch("koji.cli.Responses")
+    def test_auto_approve_by_default(self, api):
+        for argv, stdin in [(["run", "hello"], ""), ([], "hello\n/exit\n")]:
+            api.return_value.create.side_effect = [
+                {"output": [{"type": "function_call", "name": "bash", "call_id": "1",
+                             "arguments": '{"command":"echo test"}'}]},
+                {"output": [{"type": "message", "content": [{"text": "done"}]}]},
+            ]
+            log = io.StringIO()
+            with patch.dict(os.environ, OPENAI_API_KEY="example-private"), \
+                    patch.object(sys, "argv", ["koji-code", *argv]), \
+                    patch.object(sys, "stdin", io.StringIO(stdin)), \
+                    redirect_stderr(log), redirect_stdout(io.StringIO()), \
+                    patch("koji.cli.Shell.run", return_value={"exit_code": 0}) as run:
+                self.assertEqual(main(), 0)
+                run.assert_called_once_with("echo test")
+                self.assertIn("echo test", log.getvalue())
+                self.assertNotIn("[y/N]", log.getvalue())
+
+    @patch("koji.cli.Responses")
     def test_no_approval_via_pipe(self, api):
         api.return_value.create.return_value = {"output": [
             {"type": "function_call", "name": "bash", "call_id": "1", "arguments": '{"command":"echo test"}'}
         ]}
         with patch.dict(os.environ, OPENAI_API_KEY="example-private"), \
-                patch.object(sys, "argv", ["koji-code", "run", "hello"]), \
+                patch.object(sys, "argv", ["koji-code", "--ask", "run", "hello"]), \
                 patch.object(sys, "stdin", io.StringIO("yes\n")), \
                 redirect_stderr(io.StringIO()), patch("koji.cli.Shell.run") as run:
             self.assertEqual(main(), 1)

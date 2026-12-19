@@ -14,12 +14,12 @@ Keep three responsibilities separate.
 | Responses client | HTTPS, model selection, request encoding, response decoding and safe errors |
 | Shell runner | Bash process, workspace, scratch directory, output limits and cleanup |
 
-The agent loop owns the conversation. The model proposes commands. Only the operator can approve execution.
+The agent loop owns the conversation. The model proposes commands. The CLI sets the approval policy for the session. Commands run automatically by default.
 
 ## One turn
 
 1. Send the user's task, short instructions and the Bash schema. Do not enumerate the workspace or installed tools in advance.
-2. Preserve the ordered response items. For each Bash call, show the exact command and request approval. Request one command at a time and reject unexpected batches before executing anything.
+2. Preserve the ordered response items. For each Bash call, display the command and request approval only with `--ask`. Request one command at a time and reject unexpected batches before executing anything.
 3. Run each approved command from the workspace in a fresh shell. Use `$KOJI_TMP` for files shared across commands in the run. A command's `cd` and `export` end with that command.
 4. Match each tool result to its call ID. Return a compact status and bounded output. If the result is large, keep the full output in scratch and return a path so the agent can select the relevant lines.
 5. Continue until the final answer or a stop condition. Count actual API usage across requests, including input replay. Stop visibly on errors and limits.

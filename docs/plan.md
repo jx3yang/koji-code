@@ -5,7 +5,7 @@ Build the smallest complete coding loop first. Each stage has an observable exit
 ## 1. Prove the loop offline
 
 - Drive the agent with a scripted Responses client. Inspect every outbound request for exactly one tool named `bash`, the selected model and `store: false`.
-- Simulate an approved call, a refused command, an error and a final answer. Verify call IDs, replay order, usage totals and termination. Refusal must leave the workspace unchanged.
+- Test automatic execution in interactive and single-task modes. With `--ask`, check approval and refusal. Simulate an error and a final answer. Verify call IDs, replay order, usage totals and termination. Refusal must leave the workspace unchanged.
 - Exercise the runner in a disposable workspace. Verify a helper survives between commands in the same run, long output stays within its return budget, a timed-out command stops, and the API key is absent from the child environment.
 - Run the suite without a network connection or real credentials. Keep any paid smoke test separate and opt-in.
 

@@ -27,7 +27,7 @@ Type a task and press Enter. Use `/clear` to clear conversation history and `/ex
 
 ## What runs
 
-- Each command requires terminal approval. Only `y` or `yes` runs it. A denied call returns a refusal to the model. Ctrl-C stops the session.
+- Bash commands are displayed and **run automatically**. Use `./koji-code --ask` or `./koji-code --ask run "your task"` to require confirmation for each command. In that mode only `y` or `yes` approves execution. Ctrl-C stops the session.
 - Bash runs as your user with filesystem and network access. **There is no OS sandbox.** Check scripts, file paths and output before approving. A command can still read secrets from disk. Use an isolated account or container for untrusted code.
 - Each command starts in your launch directory with a small environment, closed stdin and a 120-second timeout. Scripts in `$KOJI_TMP` persist between commands until session exit. Workspace edits persist after exit.
 - Command output goes to the API. Koji sends up to 8 KiB of merged output per call and keeps larger logs in scratch for selective reads. Disk use is not capped. The exact API key is checked before sending, but other secrets are not automatically filtered.
