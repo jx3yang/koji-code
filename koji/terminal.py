@@ -59,11 +59,11 @@ def answer(text):
     print(text, flush=True)
 
 
-def command_line(command, ask):
+def command_line(command, ask, *, mode=None):
     lines = display(command).split("\n")
     if not ask and (len(lines) > 4 or len(command) > 320):
         lines = [lines[0][:160] + f" … ({len(command)} chars)"]
-    label = color("  $ ", "1;33", sys.stderr)
+    label = color(f"  {mode} › " if mode else "  $ ", "1;33", sys.stderr)
     print(label + "\n  │ ".join(lines), file=sys.stderr, flush=True)
 
 

@@ -11,7 +11,7 @@ from koji.composer import Composer
 from koji.modes import cook, swarm
 from koji.session import Session
 from koji.terminal import answer
-from tests.test_agent import call, message, response
+from tests.test_agent import call, delegate, message, response
 
 
 class SteeringTests(unittest.TestCase):
@@ -36,7 +36,7 @@ class SteeringTests(unittest.TestCase):
         if len(self.requests) == 1:
             options['on_text']('provisional')
             self.agent.composer._feed(b'change plans\rno edits\r')
-            return response(message('obsolete'), call('koji:cook wrong task'))
+            return response(message('obsolete'), delegate('cook', 'wrong task'))
         return response(message('updated'))
 
     def test_stale_delegation_and_answer_discarded(self):
@@ -84,7 +84,7 @@ class SteeringTests(unittest.TestCase):
 
     def test_during_delegation_closes_outer_call(self):
         def responses(*args, **kwargs):
-            yield response(call('koji:cook test'))
+            yield response(delegate('cook', 'test'))
             self.agent.composer._feed(b'new direction\r')
             yield response(call('stale work', 'b'))
             yield response(message('ok'))

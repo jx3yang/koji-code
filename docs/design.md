@@ -1,6 +1,6 @@
 # koji-code design
 
-A coding agent should be able to invent a tool without changing its harness. Koji supplies one model-facing function, `bash(command)`. The model can combine installed commands, inspect their help, or write a small program for the current problem. A new task should rarely require a new dependency in Koji.
+A coding agent should be able to invent a tool without changing its harness. Koji provides four native functions: `bash(command)` for execution, `agent(task, tier)` for a focused assignment, `swarm(task)` for coordinated work and `cook(task)` for measured improvement. The model can combine installed commands, inspect their help, or write a small program for the current problem. A new task should rarely require a new dependency in Koji.
 
 ## First release
 
@@ -18,8 +18,8 @@ The agent loop owns the conversation. The model proposes commands. The CLI sets 
 
 ## One turn
 
-1. Send the user's task, short instructions and the Bash schema. Do not enumerate the workspace or installed tools in advance.
-2. Preserve the ordered response items. Show the first line of the running command in the transient status row, clipped to terminal width. Group completed automatic terminal commands into one muted summary between visible answers. Share counts across delegated workers. `/tools` shows full commands and statuses from the current in-memory task without replaying them. Keep per-command previews for `--verbose`, dumb terminals and redirected stderr, and always show the full command for `--ask` approval. Request one command at a time and reject unexpected batches before executing anything.
+1. Send the user's task, short instructions and the enabled tool schemas. Do not enumerate the workspace or installed tools in advance.
+2. Preserve the ordered response items. Show the first line of the running command in the transient status row, clipped to terminal width. Group completed automatic terminal commands into one muted summary between visible answers. Share counts across delegated workers. `/tools` shows full commands and statuses from the current in-memory task without replaying them. Keep per-command previews for `--verbose`, dumb terminals and redirected stderr, and always show the full command for `--ask` approval. Request one tool call at a time and reject unexpected batches before executing anything.
 3. Run each approved command from the workspace in a fresh shell. Use `$KOJI_TMP` for files shared across commands in the run. A command's `cd` and `export` end with that command.
 4. Match each tool result to its call ID. Return a compact status and bounded output. If the result is large, keep the full output in scratch and return a path so the agent can select the relevant lines.
 5. Continue until the final answer or a stop condition. Count actual API usage across requests, including input replay. Stop visibly on errors and limits.
@@ -56,11 +56,15 @@ Charge the whole batch against the request budget, then apply steering before ac
 
 ## Delegation and explicit modes
 
-The main conversation can delegate at any step using the existing `bash(command)` call. The harness reserves the `koji:` command prefix: `koji:swarm TASK` and `koji:cook TASK` take the remaining text literally. They are not shell programs. Ordinary messages, quoted mentions and tool output do not trigger dispatch. Disabled, malformed and nested delegations return errors, not shell execution. `--no-auto` disables this dispatch; explicit modes remain available. `--ask` gates the delegation and each individual Bash command.
+Main requests advertise four strict schemas by default. Each takes a nonempty command or task string. Agent also requires a tier. Dispatch by function name only. Reject legacy `koji:` prefixes rather than interpreting them as shell commands. Neither ordinary messages nor tool outputs dispatch work. `--no-auto` and child requests advertise only Bash and reject attempted delegation. Explicit modes remain available. `--ask` gates each model-initiated delegation and each Bash command separately.
 
-The parent retains the pending call and forks context from before that response. Only the bounded report or error returns to the parent as `function_call_output` with the original call ID. The same loop can then run more Bash commands or delegate again. No classifier or first-turn switch is needed. A pending workflow checkpoint preserves the parent call ID and separate child history. Resume finishes the child first; an interrupted command is reconciled in the history that issued it.
+The main model assigns a tier to focused workers. The Swarm planner assigns one to each node using the same complexity guidance. The runtime accepts only `tiny` (GPT-5 Nano, low), `small` (GPT-5 Mini, low), `medium` (default model, medium) or `large` (default model, high). No raw model IDs or effort overrides come from model output. Each worker keeps its tier across turns and checkpoint recovery. Explicit Agent uses `--tier` or defaults to `medium` without a classifier call.
 
-The CLI schedules ordinary Responses conversations in-process, never recursive CLI runs. No extra tools are advertised. Cook shares one history and scratch directory across baseline, experimental and validation passes. Its measurements, like the evidence in swarm verdicts, are model reports, not independently certified benchmark results.
+The parent waits with its tool call pending. Agent runs one fresh worker in a separate scratch directory. Swarm planning and Cook fork the conversation before the pending call. Swarm nodes and the final integration check start with fresh histories; nodes get only the goal, assignment and direct prerequisite reports, while integration gets the goal, plan and reports. Resumed workers continue their own saved history. Explicit Agent and Swarm retain the task and final report in chat, not the worker transcripts.
+
+Only the bounded report or error returns to the parent as `function_call_output` with the original call ID. The same loop can then run more Bash commands or delegate again. No classifier or first-turn switch is needed. A pending workflow checkpoint preserves the parent call ID and separate child history. Resume finishes the child first; an interrupted command is reconciled in the history that issued it.
+
+The CLI schedules ordinary Responses conversations in-process, never recursive CLI runs. Cook shares one history and scratch directory across baseline, experimental and validation passes. Its measurements, like the evidence in swarm verdicts, are model reports, not independently certified benchmark results.
 
 Swarm validates a topologically ordered JSON plan before dispatch. Edges must refer to distinct earlier nodes. Only a verifier can directly consume an edit; downstream work depends on its verdict. Leaves are checked at integration. Each worker has a separate history and scratch directory but shares the checkout. Up to three independent read/verify requests overlap in rounds; Bash, approvals and checkpoint writes remain on the terminal thread. Edits occupy a whole batch. Read-only intent is prompted, not enforced. A paused parallel round accepts none of its responses; continuation reissues unfinished work.
 

@@ -4,7 +4,7 @@ Build the smallest complete coding loop first. Each stage has an observable exit
 
 ## 1. Prove the loop offline
 
-- Drive the agent with a scripted Responses client. Inspect every outbound request for exactly one tool named `bash`, the selected model and `store: false`.
+- Drive the agent with a scripted Responses client. Inspect every outbound request for the four native tools (`bash`, `agent`, `swarm`, `cook`) in main chat or just `bash` for children and `--no-auto`, the selected model and `store: false`.
 - Test automatic execution in interactive and single-task modes. With `--ask`, check approval and refusal. Simulate an error and a final answer. Verify call IDs, replay order, usage totals and termination. Refusal must leave the workspace unchanged.
 - Exercise the runner in a disposable workspace. Verify a helper survives between commands in the same run, long output stays within its return budget, a timed-out command stops, `GODEBUG` passes through unchanged only when set, and the API key is absent from the child environment.
 - Run the suite without a network connection or real credentials. Keep any paid smoke test separate and opt-in.
@@ -28,9 +28,9 @@ Use traces to identify repeated reads and expensive replay. Test selective retri
 
 ## 4. Check opt-in project modes
 
-Test Bash → Swarm → Cook → Bash in a single conversation. Verify call IDs, bounded reports, inherited context, shared limits, denial, `--no-auto`, failure returns and interrupted inner calls. Ordinary answers need no classifier request. Neither child requests nor message text may trigger delegation.
+Test native Agent calls and Bash → Swarm → Cook → Bash in a single conversation. Check strict argument shapes, fresh worker and integration histories, rejection of legacy `koji:` commands and resumed worker isolation. Verify call IDs, bounded reports, planner and Cook context inheritance, shared limits, denial, `--no-auto`, failure returns and interrupted inner calls. Ordinary answers need no classifier request. Neither child requests nor message text may trigger delegation.
 
-Use scripted responses to verify concurrent independent requests, exclusive edits, serial approvals, scratch separation, tier selection, a single Bash schema and one integration report. Reject malformed graphs before dispatch. Fail a verification gate, a worker request and a malformed verdict; ensure descendants are blocked and independent work finishes. Pause mid-batch and between Cook passes; restore usage, pending call IDs and approvals without repeating completed work.
+Use scripted responses to verify concurrent independent requests, exclusive edits, serial approvals, scratch separation, mixed Nano/Mini/Astra model and effort selection across turns, a single Bash schema and one integration report. Reject unknown tiers and malformed graphs before dispatch. Verify explicit Agent tier overrides, model-selected tiers and retention on resume. In opt-in live evaluations compare routing decisions, cost and task success against fixed Astra runs. Fail a verification gate, a worker request and a malformed verdict; ensure descendants are blocked and independent work finishes. Pause mid-batch and between Cook passes; restore usage, pending call IDs and approvals without repeating completed work.
 
 For Cook, check that the final pass sees the original task, baseline and trial evidence. In opt-in live evaluation, repeat the measurement under identical conditions, verify correctness, and compare actual improvement with the requested target. For qualitative goals check every stated criterion. Do not infer speedups or model reliability from offline fixtures.
 

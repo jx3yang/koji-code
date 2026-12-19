@@ -1,4 +1,4 @@
-"""One Responses conversation and one model-facing tool."""
+"""Responses conversation, tool schemas and dispatch."""
 from concurrent.futures import wait
 import json
 import time
@@ -17,24 +17,50 @@ Test assumptions against evidence. When a tool fails, check the underlying error
 Verify changes. Report results, uncertainties and blockers concisely."""
 
 DELEGATION = """
-At any step use these standalone bash commands (literal task text, no shell syntax):
-koji:swarm TASK — delegate independent work to subagents.
-koji:cook TASK — test competing ideas, refine and measure.
-Use when requested or worthwhile. Stay within user scope. Check returned evidence and continue."""
+Delegate when requested or worthwhile. Include scope and constraints in each task. Check returned evidence and continue."""
 
 
-BASH = {
-    "type": "function",
-    "name": "bash",
-    "description": "Run a Bash command in the workspace and return its exit code and bounded output.",
-    "strict": True,
-    "parameters": {
-        "type": "object",
-        "properties": {"command": {"type": "string"}},
-        "required": ["command"],
-        "additionalProperties": False,
-    },
+TIERS = {
+    "tiny": ("gpt-5-nano", "low"),
+    "small": ("gpt-5-mini", "low"),
+    "medium": (None, "medium"),
+    "large": (None, "high"),
 }
+TIER_GUIDE = (
+    "Choose the smallest capable tier per task: tiny (Nano/low) for mechanical lookups, "
+    "small (Mini/low) for routine checks or localized edits, medium (Astra/medium) for multi-file "
+    "reasoning, large (Astra/high) for ambiguous or high-risk work."
+)
+
+
+def tool(name, argument, description):
+    properties = {argument: {"type": "string"}}
+    if name == "agent":
+        properties["tier"] = {"type": "string", "enum": list(TIERS), "description": TIER_GUIDE}
+    return {
+        "type": "function", "name": name, "description": description, "strict": True,
+        "parameters": {
+            "type": "object",
+            "properties": properties,
+            "required": list(properties),
+            "additionalProperties": False,
+        },
+    }
+
+
+BASH = tool("bash", "command", "Run a Bash command in the workspace and return its exit code and bounded output.")
+DELEGATES = {
+    "agent": "Delegate one self-contained task to a fresh worker without chat history.",
+    "swarm": "Plan, distribute and verify a multi-part task with independent workers.",
+    "cook": "Measure, test competing improvements and verify the result in three passes.",
+}
+
+
+def request_config(modes):
+    tools = [BASH]
+    if modes:
+        tools.extend(tool(name, "task", desc) for name, desc in DELEGATES.items() if name in modes)
+    return INSTRUCTIONS + (DELEGATION if modes else ""), tools
 
 
 class AgentError(Exception):
@@ -57,19 +83,27 @@ class TurnLimit(Paused):
     pass
 
 
-def command_for(call):
-    if call.get("name") != "bash" or not call.get("call_id"):
-        raise ProtocolError("Unexpected tool or missing call ID.")
+def parse_call(call):
+    name = call.get("name")
+    if not isinstance(name, str) or (name != "bash" and name not in DELEGATES):
+        raise ProtocolError("Unexpected tool.")
+    if not isinstance(call.get("call_id"), str) or not call["call_id"].strip():
+        raise ProtocolError("Missing call ID.")
+    field = "command" if name == "bash" else "task"
     try:
         args = json.loads(call["arguments"])
     except (ValueError, KeyError, TypeError):
-        raise ProtocolError("Invalid Bash arguments.") from None
-    if not isinstance(args, dict) or set(args) != {"command"}:
-        raise ProtocolError("Expected one Bash command.")
-    command = args["command"]
-    if not isinstance(command, str) or not command.strip() or "\x00" in command:
-        raise ProtocolError("Invalid Bash command.")
-    return command
+        raise ProtocolError(f"Invalid {name} arguments.") from None
+    expected = {field, "tier"} if name == "agent" else {field}
+    if not isinstance(args, dict) or set(args) != expected:
+        raise ProtocolError(f"Invalid {name} fields.")
+    tier = args.get("tier")
+    if name == "agent" and (not isinstance(tier, str) or tier not in TIERS):
+        raise ProtocolError("Invalid agent tier.")
+    value = args[field]
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        raise ProtocolError(f"Invalid {name} {field}.")
+    return name, value, tier
 
 
 class Agent:
@@ -125,7 +159,7 @@ class Agent:
             if "call_id" in flow:
                 self.record(flow["call_id"], {"interrupted": note})
             else:
-                self.history.append({"role": "user", "content": f"Original task: {flow['task']}\n{note}"})
+                self.history.append({"role": "user", "content": f"Original task: {prompt_text(flow['task'])}\n{note}"})
             info(f"  {flow['mode']} stopped · returning to main conversation")
         for message in messages:
             self.history.append({"role": "user", "content": message})
@@ -164,7 +198,7 @@ class Agent:
             raise ProtocolError("Expected one call per step. No commands executed this step.")
         if calls:
             call = calls[0]
-            command = command_for(call)
+            name, value, tier = parse_call(call)
         spoken = []
         for item in items:
             if item.get("type") == "message":
@@ -178,7 +212,7 @@ class Agent:
                     if isinstance(text, str) and text:
                         spoken.append(text)
         if not calls and not spoken:
-            raise ProtocolError("No answer or Bash call received.")
+            raise ProtocolError("No answer or tool call received.")
         # Preserve reasoning and phase metadata exactly for stateless continuation.
         self.history.extend(items)
         if spoken:
@@ -191,26 +225,37 @@ class Agent:
             return
         if last:
             self.history.append({"type": "function_call_output", "call_id": call["call_id"],
-                                 "output": "Paused before execution. Propose this command again if still needed."})
+                                 "output": "Paused before execution. Propose this tool call again if still needed."})
             self.checkpoint("paused")
-            raise TurnLimit("Request limit reached. Last proposed command was not executed.")
+            raise TurnLimit("Request limit reached. Last proposed tool call was not executed.")
         self.checkpoint("proposed")
-        head, *tail = command.split(maxsplit=1)
-        mode = head.removeprefix("koji:") if head.startswith("koji:") else None
-        if mode is not None and (not self.modes or mode not in self.modes or not tail):
-            result = {"error": "Unknown, disabled or empty delegation. Do not retry."}
-        elif not self.approve(command):
-            result = {"error": "User denied this command. Do not retry it."}
-        elif mode:
+        if name != "bash" and (not self.modes or name not in self.modes):
+            result = {"error": "Delegation disabled. Do not retry."}
+        elif name == "bash" and value.lstrip().startswith("koji:"):
+            result = {"error": "Legacy koji: commands are disabled. Use only available native tools."}
+        elif name != "bash":
             if self.composer:
                 self.composer.clear_frame()
-            # Fork before the outer response: a child must never replay an open call.
-            self.workflow = dict(mode=mode, task=tail[0], steps={}, call_id=call["call_id"],
-                                 history=self.history[:-len(items)])
+            label = name
+            if tier:
+                model, effort = TIERS[tier]
+                label = f"agent · {model or self.api.model}/{effort}"
+            if not self.approve(value, mode=label):
+                self.record(call["call_id"], {"error": "User denied this delegation. Do not retry it."})
+                return
+            self.workflow = dict(mode=name, task=value, steps={}, call_id=call["call_id"])
+            if tier:
+                self.workflow["tier"] = tier
+            else:
+                # Fork before the outer response: never replay an open call.
+                self.workflow["history"] = self.history[:-len(items)]
             self.checkpoint("working")
             self.delegate()
             return
+        elif not self.approve(value):
+            result = {"error": "User denied this command. Do not retry it."}
         else:
+            command = value
             self.checkpoint("executing")
             start = time.monotonic()
             label = "Running Bash"
@@ -231,10 +276,10 @@ def request_batch(owner, batch):
     deadline = time.monotonic() + REQUEST_DEADLINE
     try:
         for agent, _, options in batch:
-            instructions = INSTRUCTIONS + (DELEGATION if agent.modes else "")
+            instructions, tools = request_config(agent.modes)
             if agent is owner and owner.composer:
                 options = dict(options, on_text=owner.composer.preview)
-            worker = Request(agent.api.create, instructions, agent.history, [BASH], **options)
+            worker = Request(agent.api.create, instructions, agent.history, tools, **options)
             workers.append(worker)
             worker.start()
         futures = [worker.future for worker in workers]

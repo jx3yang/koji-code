@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from koji.agent import Agent, AgentError
 from koji.cli import main
 from koji.session import Session
-from tests.test_agent import call, message, response
+from tests.test_agent import call, delegate, message, response
 
 
 class SessionTests(unittest.TestCase):
@@ -168,13 +168,74 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(result["call_id"], "edit")
         self.assertIn("Outcome unknown", result["output"])
 
+    def test_native_agent_fresh_history_private_scratch_and_report(self):
+        task = 'Inspect $(echo literal); do not edit'
+        command = 'echo "$KOJI_TMP"'
+        rc, api, _ = self.cli(["run", "prior conversation"], [
+            response(call(command, "before")), response(delegate("agent", task, "outer", tier="tiny")),
+            response(call(command, "inner")), response(message("first report")),
+            response(delegate("agent", "second investigation", "again")),
+            response(message("second report")), response(message("done"))])
+        self.assertEqual(rc, 0)
+        requests = api.create.call_args_list
+        for index, goal in [(2, task), (5, "second investigation")]:
+            self.assertEqual(requests[index].args[1], [{"role": "user", "content": goal}])
+            self.assertEqual([t["name"] for t in requests[index].args[2]], ["bash"])
+        for index in (2, 3):
+            self.assertEqual(requests[index].kwargs, dict(model="gpt-5-nano", effort="low"))
+        self.assertEqual(requests[5].kwargs, dict(model=None, effort="medium"))
+        outer = requests[4].args[1]
+        self.assertNotEqual(json.loads(outer[2]["output"])["output"],
+                            json.loads(requests[3].args[1][2]["output"])["output"])
+        self.assertEqual(outer[-1]["call_id"], "outer")
+        self.assertEqual(json.loads(outer[-1]["output"]), {"mode": "agent", "output": "first report"})
+        self.assertNotIn("inner", [item.get("call_id") for item in outer])
+
+    def test_explicit_agent_tier_without_classifier(self):
+        rc, api, log = self.cli(["agent", "--tier", "tiny", "find tests"], [response(message("found"))])
+        self.assertEqual(rc, 0)
+        self.assertEqual(api.create.call_count, 1)
+        self.assertEqual(api.create.call_args.kwargs, dict(model="gpt-5-nano", effort="low"))
+        self.assertIn("gpt-5-nano/low", log)
+
+    def test_explicit_agent_is_fresh_and_keeps_report_for_followup(self):
+        rc, api, log = self.cli(["--no-auto"], [response(message("prior answer")),
+                              response(message("report")), response(message("done"))],
+                              "first\n/agent --tier small inspect\nfollow up\n/exit\n")
+        self.assertEqual(rc, 0)
+        self.assertEqual(api.create.call_args_list[1].args[1], [{"role": "user", "content": "inspect"}])
+        self.assertEqual(api.create.call_args_list[1].kwargs, dict(model="gpt-5-mini", effort="low"))
+        self.assertEqual(api.create.call_args.args[1][-2], {"role": "assistant", "content": "report"})
+        self.assertIn("report", log)
+
+    def test_resume_delegated_agent_retains_only_its_own_work(self):
+        rc, _, _ = self.cli(["run", "--max-turns", "2", "private parent context"], [
+            response(delegate("agent", "inspect", "parent", tier="small")), response(call("true", "child"))])
+        self.assertEqual(rc, 2)
+        rc, api, _ = self.cli(["resume"], [response(message("report")), response(message("done"))], "/exit\n")
+        self.assertEqual(rc, 0)
+        child = api.create.call_args_list[0].args[1]
+        self.assertEqual(api.create.call_args_list[0].kwargs, dict(model="gpt-5-mini", effort="low"))
+        self.assertEqual(child[0]["content"], "inspect")
+        self.assertEqual(child[2]["call_id"], "child")
+        self.assertNotIn("private parent context", str(child))
+        self.assertEqual(api.create.call_args.args[1][2]["call_id"], "parent")
+
+    def test_legacy_commands_cannot_dispatch_or_reach_bash(self):
+        with patch("koji.cli.Shell.run") as run:
+            rc, api, _ = self.cli(["run", "task"], [response(call("koji:swarm inspect; echo bad")),
+                                                   response(message("done"))])
+            self.assertEqual(rc, 0)
+            self.assertIn("disabled", api.create.call_args.args[1][2]["output"])
+            run.assert_not_called()
+
     def test_bash_swarm_cook_bash_in_one_conversation(self):
         from tests.test_modes import node
         replies = [response(call("echo context", "a")),
-                   response(call("koji:swarm inspect parser.py", "b")),
+                   response(delegate("swarm", "inspect parser.py", "b")),
                    response(message(json.dumps([node("inspect parser.py")]))),
                    response(message("PASS\nparser.py:1")), response(message("reviewed")),
-                   response(call("koji:cook optimize the parser", "c")),
+                   response(delegate("cook", "optimize the parser", "c")),
                    response(message("baseline")), response(message("trial")), response(message("measured")),
                    response(call("echo verify", "d")), response(message("integrated"))]
         rc, api, log = self.cli([], replies, "Review parser.py and optimize it\n/exit\n")
@@ -185,10 +246,14 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(plan[0]["content"], "Review parser.py and optimize it")
         self.assertIn("context", plan[2]["output"])
         self.assertIn("inspect parser.py", plan[3]["content"])
+        for index in (3, 4):  # Both the worker and integration check start fresh.
+            self.assertEqual(len(requests[index].args[1]), 1)
+            self.assertNotIn("Review parser.py and optimize it", str(requests[index].args[1]))
         self.assertIn("reviewed", requests[6].args[1][4]["output"])
         for i, request in enumerate(requests):
-            self.assertEqual([tool["name"] for tool in request.args[2]], ["bash"])
-            self.assertEqual("koji:swarm" in request.args[0], i in (0, 1, 5, 9, 10))
+            names = ["bash", "agent", "swarm", "cook"] if i in (0, 1, 5, 9, 10) else ["bash"]
+            self.assertEqual([tool["name"] for tool in request.args[2]], names)
+            self.assertNotIn("koji:", request.args[0])
         history = requests[-1].args[1]
         results = [x for x in history if x.get("type") == "function_call_output"]
         self.assertEqual([r["call_id"] for r in results], list("abcd"))
@@ -199,7 +264,7 @@ class SessionTests(unittest.TestCase):
 
     def test_resume_inside_delegated_cook_then_return_to_parent(self):
         rc, api, _ = self.cli(["run", "--max-turns", "2", "Cook this"],
-                              [response(call("koji:cook optimize", "outer")), response(message("baseline"))])
+                              [response(delegate("cook", "optimize", "outer")), response(message("baseline"))])
         self.assertEqual(rc, 2)
         self.assertEqual(api.create.call_count, 2)
         rc, api, log = self.cli(["resume"], [response(message(t)) for t in
@@ -215,9 +280,9 @@ class SessionTests(unittest.TestCase):
     def test_disabled_and_text_mentions_never_dispatch(self):
         with patch("koji.cli.Shell.run") as run:
             rc, api, log = self.cli(["--no-auto", "run", "Explain swarm"],
-                                    [response(call("koji:swarm inspect")), response(message("KOJI:swarm"))])
+                                    [response(delegate("swarm", "inspect")), response(message("KOJI:swarm"))])
             self.assertEqual(rc, 0)
-            self.assertNotIn("koji:swarm", api.create.call_args.args[0])
+            self.assertEqual([t["name"] for t in api.create.call_args.args[2]], ["bash"])
             self.assertIn("disabled", api.create.call_args.args[1][2]["output"])
             run.assert_not_called()
         rc, api, log = self.cli(["run", "quote the marker"], [response(message("KOJI:swarm"))])
@@ -227,7 +292,7 @@ class SessionTests(unittest.TestCase):
 
     def test_interrupted_delegated_command_closes_inner_then_outer_call(self):
         with patch("koji.cli.Shell.run", side_effect=KeyboardInterrupt):
-            rc, _, _ = self.cli(["run", "test"], [response(call("koji:cook improve", "parent")),
+            rc, _, _ = self.cli(["run", "test"], [response(delegate("cook", "improve", "parent")),
                                                   response(call("true", "child"))])
         self.assertEqual(rc, 130)
         rc, api, log = self.cli(["resume"], [response(message(t)) for t in

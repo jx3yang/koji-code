@@ -1,5 +1,6 @@
 """koji-code terminal interface."""
 import argparse
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,7 @@ import sys
 import tempfile
 import time
 
-from .agent import Agent, AgentError, BASH, INSTRUCTIONS, DELEGATION, Paused
+from .agent import Agent, AgentError, Paused, TIERS, request_config
 from .api import ApiError, Responses
 from .composer import Composer, confirm
 from .credentials import load_key, save_key
@@ -15,29 +16,29 @@ from .images import prompt_text
 from .session import Session
 from .shell import Shell
 from .terminal import Editor, answer, command_line, display, info, welcome
-from .modes import cook, swarm
+from .modes import cook, focused, swarm
 
-MODES = {"cook": cook, "swarm": swarm}
+MODES = {"agent": focused, "swarm": swarm, "cook": cook}
 
 
-def authorize(command, ask, *, compact=False):
+def authorize(command, ask, *, compact=False, mode=None):
     if ask or not compact:
-        command_line(command, ask)
+        command_line(command, ask, mode=mode)
     if not ask:
         return True
     if not sys.stdin.isatty() or not sys.stderr.isatty():
-        raise AgentError("Bash approval requires an interactive terminal. No command executed.")
-    question = ("Delegate using additional API requests?" if command.lstrip().startswith("koji:")
+        raise AgentError("Approval requires an interactive terminal. No tool executed.")
+    question = ("Delegate using additional API requests?" if mode
                 else "Run as your user and send output to OpenAI?")
     return confirm(question)
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="koji-code", description="One coding agent. One Bash tool.")
+    parser = argparse.ArgumentParser(prog="koji-code", description="Coding agent with Bash, Agent, Swarm and Cook.")
     parser.add_argument("--verbose", action="store_true", help="show individual command previews and exit statuses")
-    parser.add_argument("--no-auto", action="store_true", help="require explicit commands for swarm and cook")
+    parser.add_argument("--no-auto", action="store_true", help="disable model delegation; explicit modes still work")
     parser.add_argument("--ask", action="store_true",
-                        help="confirm each Bash command (default: run automatically as your user)")
+                        help="confirm delegations and Bash commands (default: automatic)")
 
     def turns(target, default):
         target.add_argument("--max-turns", type=int, default=default, choices=range(1, 1001),
@@ -50,9 +51,13 @@ def main():
     turns(resume, argparse.SUPPRESS)
     resume.add_argument("--from-file", type=Path, help="start from trusted handoff notes instead of a saved transcript")
     sub.add_parser("doctor", help="check local settings without an API request")
-    for name, help_text in [("run", "work on a single task"), ("cook", "three high-effort passes"),
+    for name, help_text in [("run", "work on a single task"),
+                            ("agent", "give one fresh worker a self-contained task"),
+                            ("cook", "three high-effort passes"),
                             ("swarm", "plan, delegate and verify a project task")]:
         run = sub.add_parser(name, help=help_text)
+        if name == "agent":
+            run.add_argument("--tier", choices=TIERS, default="medium", help="worker tier (default: medium)")
         run.add_argument("task")
         turns(run, argparse.SUPPRESS)
     args = parser.parse_args()
@@ -64,9 +69,11 @@ def main():
         if args.action == "doctor":
             print("Model      gpt-6.3-astra")
             print("Bash       " + ("/bin/bash" if os.access("/bin/bash", os.X_OK) else "missing"))
-            size = len(INSTRUCTIONS.encode()) + len(json.dumps([BASH]).encode())
-            print(f"Tools      1 (bash) · instructions and schema {size} bytes")
-            print(f"Delegation +{len(DELEGATION.encode())} bytes per main request unless --no-auto")
+            for label, modes in [("Tools", None if args.no_auto else MODES), ("Workers", None)]:
+                instructions, tools = request_config(modes)
+                size = len(instructions.encode()) + len(json.dumps(tools).encode())
+                names = ", ".join(t["name"] for t in tools)
+                print(f"{label:<11}{len(tools)} ({names}) · instructions and schemas {size} bytes")
             load_key()
             print("API key    configured locally, access untested")
             return 0
@@ -74,8 +81,8 @@ def main():
         api = Responses(key)
         cwd = Path.cwd()
 
-        def approve(command):
-            return authorize(command, args.ask, compact=agent.activity.compact)
+        def approve(command, *, mode=None):
+            return authorize(command, args.ask, compact=agent.activity.compact, mode=mode)
 
         def emit(text):
             agent.activity.flush()
@@ -107,7 +114,8 @@ def main():
                         initial = "/continue"
             agent.activity.compact = (not args.ask and not args.verbose and sys.stderr.isatty()
                                       and os.getenv("TERM") != "dumb")
-            policy = "ask before Bash" if args.ask else "Bash auto-approved"
+            actions = "Bash" if args.no_auto else "Bash and delegation"
+            policy = f"ask before {actions}" if args.ask else f"{actions} auto-approved"
             welcome(api.model, policy, cwd, args.max_turns)
             commands = ["/continue", "/image", "/tools", "/paste", "/clear", "/usage", "/exit", "/help"] + ["/" + name for name in MODES]
             editor = Editor(commands) if not args.action else None
@@ -139,7 +147,8 @@ def main():
                             info(f"{agent.usage['input_tokens']:,} input · {agent.usage['output_tokens']:,} output tokens")
                             continue
                         if task == "/help":
-                            info("/cook TASK    Measure, refine and verify\n"
+                            info("/agent [--tier tiny|small|medium|large] TASK   Run a fresh worker\n"
+                                 "/cook TASK    Measure, refine and verify\n"
                                  "/swarm TASK   Plan, delegate and integrate\n"
                                  "/continue     Resume with a fresh request budget\n"
                                  "/image        Attach clipboard screenshot (Alt-V or Ctrl-V)\n"
@@ -165,6 +174,7 @@ def main():
                         if not task:
                             continue
                     mode = args.action
+                    tier = getattr(args, "tier", "medium")
                     if not task:
                         raise AgentError("Provide a non-empty task.")
                     if not mode and task == "/continue":
@@ -183,15 +193,23 @@ def main():
                     elif agent.workflow:
                         info("Mode paused. Use /continue to resume or /clear to discard it.")
                         continue
-                    elif not mode and task.split()[0] in ("/cook", "/swarm"):
+                    elif not mode and task.split()[0] in ("/agent", "/cook", "/swarm"):
                         mode, *rest = task[1:].split(maxsplit=1)
                         if not rest:
                             info(f"Usage: /{mode} TASK")
                             continue
                         task = rest[0]
+                        if mode == "agent" and task.split(maxsplit=1)[0] == "--tier":
+                            parts = task.split(maxsplit=2)
+                            if len(parts) != 3 or parts[1] not in TIERS:
+                                info("Usage: /agent --tier " + "|".join(TIERS) + " TASK")
+                                continue
+                            _, tier, task = parts
                     if isinstance(content, list):
-                        if mode:
-                            # Explicit modes take a string goal and inherit prior chat.
+                        if mode == "agent":
+                            task = [{"type": "input_text", "text": task}, *content[1:]]
+                        elif mode:
+                            # Swarm planning and Cook inherit prior chat.
                             agent.history.append({"role": "user", "content": content})
                         else:
                             task = content
@@ -199,7 +217,8 @@ def main():
                     started = time.monotonic()
                     before = sum(agent.usage.values())
                     try:
-                        agent.ask(task, modes=None if args.no_auto else MODES, explicit=MODES.get(mode))
+                        explicit = partial(focused, tier=tier) if mode == "agent" else MODES.get(mode)
+                        agent.ask(task, modes=None if args.no_auto else MODES, explicit=explicit)
                     except Paused as exc:
                         info(f"{exc} Checkpoint saved. Use /continue or ./koji-code resume.")
                         if args.action:

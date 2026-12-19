@@ -8,7 +8,7 @@ from unittest.mock import Mock
 from koji.agent import Agent, AgentError, BASH
 from koji.modes import cook, parse_plan, swarm
 from koji.shell import Shell
-from tests.test_agent import call, message, response
+from tests.test_agent import call, delegate, message, response
 
 
 def node(task, needs=(), kind="read", tier="small"):
@@ -41,7 +41,7 @@ class ModeTests(unittest.TestCase):
                 parse_plan(json.dumps(plan))
 
     def test_swarm_parallel_requests_serial_approval_and_failure_gate(self):
-        plan = [node("lookup"), node("inspect"), node("implement", [0, 1], "edit", "medium"),
+        plan = [node("lookup", tier="tiny"), node("inspect"), node("implement", [0, 1], "edit", "medium"),
                 node("check", [2], "verify", "large"), node("publish", [3], "edit")]
         barrier = threading.Barrier(2, timeout=3)
         paths = []
@@ -52,7 +52,8 @@ class ModeTests(unittest.TestCase):
             if "Plan the user's task" in prompt:
                 return response(message(json.dumps(plan)))
             if "read node:" in prompt:
-                self.assertEqual(options, dict(model="gpt-5-mini", effort="low"))
+                model = "gpt-5-nano" if "lookup" in prompt else "gpt-5-mini"
+                self.assertEqual(options, dict(model=model, effort="low"))
                 if len(history) == 1:
                     barrier.wait()
                     return response(call('echo "$KOJI_TMP"'))
@@ -60,12 +61,12 @@ class ModeTests(unittest.TestCase):
                 return response(message("PASS\n" + ("one" if "lookup" in prompt else "two")))
             if "edit node:" in prompt:
                 self.assertIn("implement", prompt)
-                self.assertEqual(options["effort"], "medium")
+                self.assertEqual(options, dict(model=None, effort="medium"))
                 self.assertIn("one", prompt)
                 self.assertIn("two", prompt)
                 return response(message("PASS\nchanged"))
             if "verify node:" in prompt:
-                self.assertEqual(options["effort"], "high")
+                self.assertEqual(options, dict(model=None, effort="high"))
                 self.assertIn("changed", prompt)
                 return response(message("FAIL\nregression"))
             self.assertIn("BLOCKED", prompt)
@@ -149,8 +150,8 @@ class ModeTests(unittest.TestCase):
 
     def test_delegation_denial_and_protocol_failure_return_to_parent(self):
         self.agent.approve.side_effect = [False, True]
-        self.api.create.side_effect = [response(call("koji:cook try this")),
-                                       response(call("koji:swarm inspect", "b")),
+        self.api.create.side_effect = [response(delegate("cook", "try this")),
+                                       response(delegate("swarm", "inspect", "b")),
                                        response(message("invalid plan")), response(message("handled"))]
         self.agent.ask("help", modes={"swarm": swarm, "cook": cook})
         self.assertEqual(self.output, ["handled"])
@@ -161,12 +162,12 @@ class ModeTests(unittest.TestCase):
     def test_workers_cannot_delegate_and_reports_are_bounded(self):
         report = "result" * 100
         self.agent.shell.max_bytes = 64
-        self.api.create.side_effect = [response(call("koji:cook optimize")),
-                                       response(call("koji:swarm nested", "b")),
+        self.api.create.side_effect = [response(delegate("cook", "optimize")),
+                                       response(delegate("swarm", "nested", "b")),
                                        response(message("baseline")), response(message("trial")),
                                        response(message(report)), response(message("done"))]
         self.agent.ask("help", modes={"swarm": swarm, "cook": cook})
-        self.agent.approve.assert_called_once_with("koji:cook optimize")
+        self.agent.approve.assert_called_once_with("optimize", mode="cook")
         self.assertIn("disabled", self.api.create.call_args_list[2].args[1][3]["output"])
         result = json.loads(self.agent.history[2]["output"])
         self.assertLessEqual(len(result["output"].encode()), 64)
