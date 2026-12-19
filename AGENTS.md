@@ -7,3 +7,4 @@ Preserve four native tools in main chat: `bash`, `agent`, `swarm` and `cook`. Ch
 - Reproduce bugs with a small offline test. Run `python3 -B -m unittest discover -s tests -v` and `git diff --check`. Keep real API usage opt-in.
 - For prompt changes, report the instruction and schema byte count from `./koji-code doctor`. Assess task success alongside context cost.
 - Update the design and acceptance checks when contracts change. Document known limits and distinguish simulated responses from live observations.
+- At the end of each completed work session, once verification passes, automatically commit only the session’s changes and push the current branch to its upstream unless the user says otherwise. Report the commit and push result. If verification fails or the push is blocked, report the blocker; never force-push.
