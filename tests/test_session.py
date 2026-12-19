@@ -122,7 +122,10 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(log.count("Checkpoint saved"), 2)
         self.assertEqual(api.create.call_count, 3)
-        self.assertEqual(api.create.call_args.args[1][1::2], [r["output"][0] for r in replies])
+        # The final request sees only completed earlier passes, not its own response.
+        self.assertEqual(api.create.call_args.args[1][1::2], [r["output"][0] for r in replies[:-1]])
+        path, = self.root.rglob("*.json")
+        self.assertEqual(json.loads(path.read_text())["history"][1::2], [r["output"][0] for r in replies])
         self.assertIn("measured", log)
 
     def test_swarm_budget_and_restore_partial_batch(self):
@@ -237,3 +240,13 @@ class SessionTests(unittest.TestCase):
         outer = api.create.call_args.args[1][2]
         self.assertEqual(outer["call_id"], "parent")
         self.assertIn("checked", outer["output"])
+
+    def test_connection_loss_waits_for_explicit_continuation(self):
+        from koji.api import ConnectionLost
+        rc, api, log = self.cli([], [ConnectionLost('Disconnected'), response(message('done'))],
+                                'start\n/usage\n/continue\n/exit\n')
+        self.assertEqual(rc, 0)
+        self.assertIn('Disconnected', log)
+        self.assertIn('Checkpoint saved', log)
+        self.assertEqual(api.create.call_count, 2)
+        self.assertEqual(api.create.call_args.args[1], [{'role': 'user', 'content': 'start'}])

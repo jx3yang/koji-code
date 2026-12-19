@@ -1,13 +1,68 @@
 """Stateless Responses API transport. One HTTPS request per model step."""
 
-from contextlib import closing
+from concurrent.futures import Future
+from contextlib import closing, suppress
 from http.client import HTTPException, HTTPSConnection
 import json
 import re
+import socket
+import threading
 
 
 class ApiError(RuntimeError):
     """An error safe to show without exposing the request or response body."""
+
+
+class ConnectionLost(ApiError):
+    """Transport interrupted before an authoritative response arrived."""
+
+
+class Request(threading.Thread):
+    """One disposable HTTP worker. Never join a stuck resolver or TLS handshake."""
+    def __init__(self, create, instructions, history, tools, **options):
+        super().__init__(daemon=True)
+        self.future = Future()
+        self._lock = threading.Lock()
+        self._stopped = False
+        self._socket = None
+        self._create = create
+        self._args = instructions, history.copy(), tools
+        self._preview = options.pop("on_text", None)
+        self._options = options
+
+    def preview(self, delta):
+        with self._lock:
+            if not self._stopped:
+                self._preview(delta)
+
+    def connect(self, connection):
+        # Check again after DNS/TLS so a late connection can't send an old task.
+        connection.connect()
+        with self._lock:
+            if self._stopped:
+                raise ApiError("Request interrupted.")
+            self._socket = connection.sock
+
+    def stop(self):
+        with self._lock:
+            self._stopped = True
+            sock = self._socket
+        if sock is not None:
+            with suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+
+    def run(self):
+        try:
+            if self._preview:
+                result = self._create(*self._args, on_text=self.preview, **self._options)
+            else:
+                result = self._create(*self._args, **self._options)
+        except ApiError as exc:
+            result = exc
+        except BaseException as exc:
+            self.future.set_exception(exc)
+            return
+        self.future.set_result(result)
 
 
 def _unique_object(pairs):
@@ -54,7 +109,7 @@ def _events(response):
         yield event
         name = None
         lines.clear()
-    raise ApiError("OpenAI stream ended before completion.")
+    raise ConnectionLost("OpenAI stream ended before completion.")
 
 
 def _stream(response, on_text):
@@ -105,6 +160,9 @@ class Responses:
         try:
             # A fixed origin and no redirects keep credentials on api.openai.com.
             with closing(HTTPSConnection("api.openai.com", timeout=600)) as connection:
+                worker = threading.current_thread()
+                if isinstance(worker, Request):
+                    worker.connect(connection)
                 connection.request("POST", "/v1/responses", body, headers)
                 with connection.getresponse() as response:
                     if response.status != 200:
@@ -117,7 +175,7 @@ class Responses:
                         raise ApiError(f"OpenAI API returned HTTP {response.status}. {hint}")
                     data = _decode(response.read()) if on_text is None else _stream(response, on_text)
         except (OSError, HTTPException):
-            raise ApiError("OpenAI connection failed. The request may have been processed.") from None
+            raise ConnectionLost("OpenAI connection failed. The request may have been processed.") from None
         except (ValueError, RecursionError):
             raise ApiError("OpenAI returned invalid JSON.") from None
 

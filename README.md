@@ -45,12 +45,19 @@ Both modes can use many requests. `--max-turns` applies across the entire task, 
 
 Start `./koji-code` (or `./koji-code --ask`) for interactive chat. Answers render as terminal Markdown, including tables, lists, quotes, links and fenced code with colored diffs. Main chat streams a rolling preview above the input line. Only the completed answer stays in the transcript. `NO_COLOR=1` disables styling; redirect stdout for plain Markdown.
 
-**Steer while Koji works.** Type a correction like `Skip the refactor. Just write a failing test.` and press Enter while the spinner is visible. The queued count confirms receipt. You can send multiple corrections or leave an unfinished draft for the next prompt.
+**Paste a screenshot.** Copy a screenshot, then press **Alt-V** at `koji ›`, even while Koji is working. Ctrl-V also works if your terminal forwards it. On WSL2, Windows Terminal may reserve Ctrl-V for text paste. If your terminal intercepts both shortcuts, type `/image` and press Enter at the idle prompt instead. Add your question beside `[Image #1]` and press Enter to send. Delete the marker before submitting to omit the image. Use your terminal's usual text paste shortcut (often Ctrl-Shift-V) for text.
 
-- Koji waits for the current request round to return, discards superseded proposals **before execution**, and sends your messages in order. Those requests still count. A running Bash command finishes first; changes are not rolled back.
+Screenshot paste supports clipboard PNGs up to 10 MiB each via `wl-paste` (Wayland, package `wl-clipboard`), `xclip` (X11), or Windows PowerShell (WSL). Only this feature needs a clipboard helper. Submitted images go to the API, count toward usage, and persist in plaintext checkpoints for replay. Crop out sensitive information first.
+
+**Steer while Koji works.** Type a correction like `Skip the refactor. Just write a failing test.` and press Enter while the spinner is visible. Koji echoes your correction when it takes effect. You can send multiple corrections or leave an unfinished draft for the next prompt.
+
+- During thinking, Enter interrupts the local wait immediately. Koji discards the entire superseded round, checkpoints your messages in order and starts a new request with the updated conversation. It cannot edit a request already sent to the API. Interrupted requests count toward the turn limit and may still be billed even if usage totals are unavailable.
+- During Bash, corrections queue until the command finishes or hits its timeout. Koji records the result first; changes are not rolled back.
 - Steering during Swarm or Cook stops the remaining plan and returns control to the main conversation. Use a new mode command at idle to start a fresh plan. While busy, input is conversation text, not slash commands.
-- Steering needs an interactive terminal with Readline. Single-task commands, pipes and `TERM=dumb` do not use the live composer. Queued messages become persistent at the next action boundary, not at the moment you type them.
+- Steering needs an interactive terminal with Readline. Single-task commands, pipes and `TERM=dumb` do not use the live composer. Input is only persistent after handoff to the conversation thread.
 - At an approval prompt, type a fresh `y` or `yes` and Enter to approve. The prompt does not use history, queued text or bracketed paste.
+
+**Recover without restarting.** Press **Ctrl-G** during thinking to stop waiting and return to the prompt with your draft intact. During Bash, the pause takes effect after the result is saved. A lost connection or a model round exceeding **180 seconds total**, including streaming time, also pauses the task. Koji saves a checkpoint and discards all proposals from that round. Type `/continue` to retry with a fresh request budget, or give new instructions in main chat. A paused Swarm or Cook plan requires `/continue` or `/clear`. There are no automatic retries. Single-task commands exit with code 2 on pause; use `./koji-code resume`.
 
 Edit your prompt with the arrow keys and recall prompts with ↑ and ↓. Tab completes slash commands. Bracketed paste keeps multiple lines together in compatible terminals. Use `/paste` followed by text and a final `/end` line for explicit multiline input. `/usage` displays token totals. `/exit` leaves a checkpoint and `/clear` removes the current conversation and its checkpoint.
 
@@ -68,7 +75,8 @@ All conversations, including active mode steps, are saved as private plaintext J
 
 ## What runs
 
-- Bash commands are displayed and **run automatically**. Use `./koji-code --ask` or `./koji-code --ask run "your task"` to require confirmation for each command. In that mode only `y` or `yes` approves execution. Ctrl-C stops the session.
+- Bash commands **run automatically** by default. In a terminal, Koji groups completed commands into a muted count, elapsed time and any failures between answers. Type `/tools` at idle to inspect the last task’s commands and exit statuses locally without rerunning them. This list resets on a new task, continuation, `/clear` or exit. Use `./koji-code --verbose` to see individual previews as they run. Redirected stderr and dumb terminals retain individual previews.
+- `--ask` always displays the full command before approval. Use `./koji-code --ask` or `./koji-code --ask run "your task"` to require confirmation for each command. In that mode only `y` or `yes` approves execution. Ctrl-C stops the session.
 - Bash runs as your user with filesystem and network access. **There is no OS sandbox.** Check scripts, file paths and output before approving. A command can still read secrets from disk. Use an isolated account or container for untrusted code.
 - Each command starts in your launch directory with a small environment, closed stdin and a 120-second timeout. Scripts in `$KOJI_TMP` persist between commands until session exit. Workspace edits persist after exit.
 - Command output goes to the API. Koji sends up to 8 KiB of merged output per call and keeps larger logs in scratch for selective reads. Disk use is not capped. The exact API key is checked before sending, but other secrets are not automatically filtered.

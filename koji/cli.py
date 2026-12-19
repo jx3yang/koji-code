@@ -7,10 +7,11 @@ import sys
 import tempfile
 import time
 
-from .agent import Agent, AgentError, BASH, INSTRUCTIONS, DELEGATION, TurnLimit
+from .agent import Agent, AgentError, BASH, INSTRUCTIONS, DELEGATION, Paused
 from .api import ApiError, Responses
 from .composer import Composer, confirm
 from .credentials import load_key, save_key
+from .images import prompt_text
 from .session import Session
 from .shell import Shell
 from .terminal import Editor, answer, command_line, display, info, welcome
@@ -19,8 +20,9 @@ from .modes import cook, swarm
 MODES = {"cook": cook, "swarm": swarm}
 
 
-def authorize(command, ask):
-    command_line(command, ask)
+def authorize(command, ask, *, compact=False):
+    if ask or not compact:
+        command_line(command, ask)
     if not ask:
         return True
     if not sys.stdin.isatty() or not sys.stderr.isatty():
@@ -32,6 +34,7 @@ def authorize(command, ask):
 
 def main():
     parser = argparse.ArgumentParser(prog="koji-code", description="One coding agent. One Bash tool.")
+    parser.add_argument("--verbose", action="store_true", help="show individual command previews and exit statuses")
     parser.add_argument("--no-auto", action="store_true", help="require explicit commands for swarm and cook")
     parser.add_argument("--ask", action="store_true",
                         help="confirm each Bash command (default: run automatically as your user)")
@@ -72,11 +75,15 @@ def main():
         cwd = Path.cwd()
 
         def approve(command):
-            return authorize(command, args.ask)
+            return authorize(command, args.ask, compact=agent.activity.compact)
+
+        def emit(text):
+            agent.activity.flush()
+            answer(text)
 
         with tempfile.TemporaryDirectory(prefix="koji-") as tmp:
             shell = Shell(cwd, Path(tmp))
-            agent = Agent(api, shell, approve, answer, args.max_turns)
+            agent = Agent(api, shell, approve, emit, args.max_turns)
             resuming = args.action == "resume"
             handoff = resuming and args.from_file
             session = Session(cwd, key, resuming and not handoff)
@@ -98,20 +105,23 @@ def main():
                         info("Last command outcome unknown. Verify changes before proceeding. --ask enabled.")
                     if status != "complete":
                         initial = "/continue"
+            agent.activity.compact = (not args.ask and not args.verbose and sys.stderr.isatty()
+                                      and os.getenv("TERM") != "dumb")
             policy = "ask before Bash" if args.ask else "Bash auto-approved"
             welcome(api.model, policy, cwd, args.max_turns)
-            commands = ["/continue", "/paste", "/clear", "/usage", "/exit", "/help"] + ["/" + name for name in MODES]
+            commands = ["/continue", "/image", "/tools", "/paste", "/clear", "/usage", "/exit", "/help"] + ["/" + name for name in MODES]
             editor = Editor(commands) if not args.action else None
             if editor and editor.readline:
                 for item in agent.history:
                     if item.get("role") == "user":
-                        editor.readline.add_history(item["content"])
-                info("↑↓ history · Tab commands · /paste multiline · /help")
+                        editor.readline.add_history(prompt_text(item["content"]))
+                info("↑↓ history · Tab commands · Alt-V screenshot · /tools commands · /help")
                 if sys.stderr.isatty() and os.getenv("TERM") != "dumb":
-                    agent.composer = Composer()
-                    info("While working: type + Enter to steer · Ctrl-C stops")
+                    agent.composer = Composer(editor.attachments)
+                    info("While working: Enter to steer · Ctrl-G pauses · Ctrl-C stops")
             try:
                 while True:
+                    content = None
                     if initial is not None:
                         task, initial = initial, None
                     elif args.action:
@@ -121,6 +131,10 @@ def main():
                             task = editor.read(agent.composer.take_draft() if agent.composer else "")
                         except EOFError:
                             break
+                        content = editor.attachments.submit(task)
+                        if task == "/tools":
+                            agent.activity.show()
+                            continue
                         if task == "/usage":
                             info(f"{agent.usage['input_tokens']:,} input · {agent.usage['output_tokens']:,} output tokens")
                             continue
@@ -128,12 +142,14 @@ def main():
                             info("/cook TASK    Measure, refine and verify\n"
                                  "/swarm TASK   Plan, delegate and integrate\n"
                                  "/continue     Resume with a fresh request budget\n"
+                                 "/image        Attach clipboard screenshot (Alt-V or Ctrl-V)\n"
+                                 "/tools        Show commands and exit statuses from the last task\n"
                                  "/paste        Multiline input; finish with /end\n"
                                  "/usage        Show token totals\n"
                                  "/clear        Remove conversation and checkpoint\n"
                                  "/exit         Leave the session")
                             if agent.composer:
-                                info("While working, Enter redirects at the next action boundary. "
+                                info("Enter redirects model requests immediately. Ctrl-G pauses; /continue resumes. "
                                      "Running commands finish; active workflows stop.")
                             continue
                         if task == "/exit":
@@ -142,6 +158,7 @@ def main():
                             agent.history.clear()
                             agent.workflow = None
                             editor.clear()
+                            agent.activity.clear()
                             session.path.unlink(missing_ok=True)
                             info("Conversation and checkpoint cleared. Scratch remains until exit.")
                             continue
@@ -155,6 +172,8 @@ def main():
                             task = None
                         elif agent.workflow:
                             mode, task = agent.workflow["mode"], agent.workflow["task"]
+                        elif agent.history and agent.history[-1].get("role") == "user":
+                            task = None  # Retry unanswered input without a synthetic follow-up.
                         elif agent.history:
                             task = ("Continue the task from the saved conversation. Check changes before repeating "
                                     "actions. Temporary scratch files may have expired.")
@@ -170,15 +189,24 @@ def main():
                             info(f"Usage: /{mode} TASK")
                             continue
                         task = rest[0]
+                    if isinstance(content, list):
+                        if mode:
+                            # Explicit modes take a string goal and inherit prior chat.
+                            agent.history.append({"role": "user", "content": content})
+                        else:
+                            task = content
+                    agent.activity.clear()
                     started = time.monotonic()
                     before = sum(agent.usage.values())
                     try:
                         agent.ask(task, modes=None if args.no_auto else MODES, explicit=MODES.get(mode))
-                    except TurnLimit as exc:
+                    except Paused as exc:
                         info(f"{exc} Checkpoint saved. Use /continue or ./koji-code resume.")
                         if args.action:
                             return 2
                         continue
+                    finally:
+                        agent.activity.flush()
                     if args.action:
                         break
                     if agent.composer:

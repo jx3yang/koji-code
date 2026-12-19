@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 
+from .images import Attachments
 from .markdown import render
 
 
@@ -52,10 +53,48 @@ def command_line(command, ask):
     print(label + "\n  │ ".join(lines), file=sys.stderr, flush=True)
 
 
+class ToolActivity:
+    """One task's completed commands, shared with delegated workers."""
+    def __init__(self):
+        self.compact = False
+        self.clear()
+
+    def clear(self):
+        self.entries = []
+        self.reported = 0
+
+    def record(self, command, result, elapsed):
+        status = "timed out" if result.get("timed_out") else f"exit {result['exit_code']}"
+        self.entries.append((command, status, elapsed))
+        if not self.compact:
+            info(f"    {status} · {elapsed:.1f}s")
+
+    def flush(self):
+        if not self.compact or self.reported == len(self.entries):
+            return
+        calls = self.entries[self.reported:]
+        self.reported = len(self.entries)
+        count = len(calls)
+        failed = sum(status != 'exit 0' for _, status, _ in calls)
+        elapsed = sum(seconds for _, _, seconds in calls)
+        summary = f"  Ran {count} command{'s' if count != 1 else ''} · {elapsed:.1f}s"
+        if failed:
+            summary += f" · {failed} unsuccessful"
+        info(summary)
+
+    def show(self):
+        if not self.entries:
+            info("No completed commands in the last task.")
+        for command, status, elapsed in self.entries:
+            command_line(command, ask=True)
+            info(f"    {status} · {elapsed:.1f}s")
+
+
 class Editor:
     def __init__(self, commands):
         self.readline = None
         self.commands = commands
+        self.attachments = Attachments()
         if sys.stdin.isatty() and sys.stdout.isatty():
             try:
                 import readline
@@ -66,13 +105,52 @@ class Editor:
             readline.set_completer_delims(" \t\n")
             readline.set_completer(self.complete)
             readline.parse_and_bind("tab: complete")
+            # insert-completions calls our completer with type '*' and edits
+            # the current buffer without accepting the line.
+            readline.parse_and_bind(r'"\e*": abort')  # default insert-completions key
+            readline.parse_and_bind(r'"\ev": insert-completions')
+            readline.parse_and_bind(r'"\eV": insert-completions')
+            # A macro survives Readline restoring the tty's literal-next key.
+            readline.parse_and_bind(r'"\C-v": "\ev"')
             readline.parse_and_bind("set enable-bracketed-paste on")
 
     def complete(self, text, index):
+        if self.readline.get_completion_type() == ord('*'):
+            if index:
+                return None
+            try:
+                marker = self.attachments.paste()
+            except ValueError as exc:
+                info('\n' + str(exc))
+                self.readline.redisplay()
+                return None
+            # Readline appends a space after each completion.
+            return text + (' ' if text else '') + marker.rstrip()
         matches = [cmd for cmd in self.commands if cmd.startswith(text)]
         return matches[index] if index < len(matches) else None
 
     def read(self, draft=""):
+        while True:
+            task = self._line(draft)
+            if not self.readline or task.split(maxsplit=1)[:1] != ['/image']:
+                break
+            draft = task.lstrip()[len('/image'):].removeprefix(' ')
+            try:
+                marker = self.attachments.paste()
+                if draft and not draft[-1].isspace():
+                    draft += ' '
+                draft += marker
+            except ValueError as exc:
+                info(str(exc))
+        if task.strip() == "/paste":
+            info("Paste text. Finish with /end on its own line.")
+            task = "\n".join(iter(input, "/end"))
+        task = task.strip()
+        if self.readline and task and task not in self.commands:
+            self.readline.add_history(task)
+        return task
+
+    def _line(self, draft):
         if self.readline:
             prompt = color("koji", "1;36", sys.stdout)
             # Account for non-printing bytes in Readline's cursor positions.
@@ -85,15 +163,10 @@ class Editor:
                 self.readline.set_startup_hook()
         else:
             task = input()
-        if task.strip() == "/paste":
-            info("Paste text. Finish with /end on its own line.")
-            task = "\n".join(iter(input, "/end"))
-        task = task.strip()
-        if self.readline and task and task not in self.commands:
-            self.readline.add_history(task)
         return task
 
     def clear(self):
+        self.attachments.pending.clear()
         if self.readline:
             self.readline.clear_history()
 

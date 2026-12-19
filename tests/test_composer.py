@@ -132,12 +132,13 @@ with composer.progress('Bash'):
     block()
 print('DRAFT', repr(composer.take_draft()))
 ''')
-        self.until(b'Enter to steer')
+        frame = self.until(b'Enter to steer')
+        self.assertIn('\nkoji › '.encode(), frame)
         os.write(self.fd, b'first\r\033[200~two\rthree\033[201~')
         visible = self.until('two↵three'.encode())
-        self.assertIn(b'1 queued', visible)
+        self.assertIn(b'1 steering', visible)
         os.write(self.fd, '撤\x7f\rhel!\033[D'.encode())
-        self.until(b'2 queued')
+        self.until(b'2 steering')
         os.write(self.release, b'.')
         self.until(br"QUEUE ['first', 'two\nthree']")
         self.until(b'Bash')
@@ -279,9 +280,145 @@ with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, XDG_STATE_HOM
         os.write(self.fd, b'begin\r')
         self.until(b'preview text')
         os.write(self.fd, b'redirect\rdraft')
-        self.until(b'1 queued')
-        os.write(self.release, b'.')
+        # The original HTTP request stays blocked until the child exits.
         self.until('Revised\r\n───────'.encode())
         self.until('koji › draft'.encode())
         os.write(self.fd, b'\x15/exit\r')
+        self.until(b'RESTORED')
+
+    def test_ctrl_v_screenshot(self):
+        self.check_screenshot(b'\x16')
+
+    def test_alt_v_screenshot(self):
+        self.check_screenshot(b'\x1bv')
+
+    def test_alt_v_empty_prompt(self):
+        self.start('''
+from unittest.mock import patch
+from koji.terminal import Editor
+with patch('koji.images.clipboard_png', return_value=b'png'):
+    assert Editor(['/image']).read() == '[Image #1]'
+''')
+        self.until('koji › '.encode())
+        os.write(self.fd, b'\x1bv')
+        self.assertEqual(self.until(b'[Image #1] '), b'')
+        os.write(self.fd, b'\r')
+        self.until(b'RESTORED')
+
+    def check_screenshot(self, shortcut):
+        self.start('''
+from unittest.mock import patch
+from koji.terminal import Editor
+editor = Editor(['/image'])
+with patch('koji.images.clipboard_png', return_value=b'png'):
+    task = editor.read()
+    assert task == 'look [Image #1] here', task
+    text, image = editor.attachments.submit(task)
+    assert text == {'type': 'input_text', 'text': task}
+    assert image == {'type': 'input_image', 'image_url': 'data:image/png;base64,cG5n'}
+    assert editor.attachments.submit(task) == task
+    with composer.progress('Thinking'):
+        block()
+    (text, busy_image), = composer.drain()
+    assert text['text'] == 'next [Image #1] '
+    assert busy_image == image
+''')
+        self.until('koji › '.encode())
+        os.write(self.fd, b'look ' + shortcut)
+        output = self.until(b'[Image #1] ')
+        self.assertNotIn(b'\n', output)
+        self.assertNotIn(b'/image', output)
+        os.write(self.fd, b'here\r')
+        self.until(b'Enter to steer')
+        os.write(self.fd, b'next ' + shortcut + b'\r')
+        self.until(b'1 steering')
+        os.write(self.release, b'.')
+        self.until(b'RESTORED')
+
+    def test_deleted_marker_and_bracketed_text_never_attach(self):
+        composer = Composer()
+        with patch('koji.images.clipboard_png', return_value=b'png') as read:
+            composer._feed(b'\x16\x15plain\r[Image #1]\r\033[200~\x16\033[201~')
+            read.assert_called_once_with()
+        self.assertEqual(composer.drain(), ['plain', '[Image #1]'])
+
+    def test_clipboard_fallback_and_non_image(self):
+        from koji.images import clipboard_png
+        png = b'\x89PNG\r\n\x1a\nexample'
+        with patch.dict(os.environ, {'WAYLAND_DISPLAY': 'wayland-0', 'DISPLAY': ':0'}, clear=True), \
+                patch('koji.images.os.uname', return_value=os.uname_result(('Linux', '', 'linux', '', ''))), \
+                patch('koji.images.shutil.which', return_value=True), \
+                patch('koji.images.subprocess.run') as run:
+            run.side_effect = [OSError(), subprocess.CompletedProcess([], 0, png)]
+            self.assertEqual(clipboard_png(), png)
+            self.assertEqual([call.args[0][0] for call in run.call_args_list], ['wl-paste', 'xclip'])
+            run.side_effect = None
+            run.return_value.stdout = b'plain text'
+            with self.assertRaisesRegex(ValueError, 'No PNG'):
+                clipboard_png()
+
+    def test_pause_hung_request_and_continue_in_same_terminal(self):
+        self.start('''
+import tempfile
+from unittest.mock import patch
+from koji.cli import main
+from tests.test_agent import response, call, message
+termios.tcsetwinsize(0, (24, 90))
+requests = []
+def create(instructions, items, tools, *, on_text):
+    requests.append(items)
+    if len(requests) == 1:
+        on_text('waiting for service')
+        block()
+        return response(call('stale-command'))
+    assert requests[0] == items == [{'role': 'user', 'content': 'task'}]
+    return response(message('Recovered'))
+with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, XDG_STATE_HOME=root), \\
+        patch('koji.cli.load_key', return_value='offline-example'), \\
+        patch('koji.cli.Responses.create', side_effect=create), patch('koji.cli.Shell.run') as run:
+    assert main() == 0
+    run.assert_not_called()
+''')
+        self.until('koji › '.encode())
+        os.write(self.fd, b'task\r')
+        self.until(b'waiting for service')
+        os.write(self.fd, b'edited\x07')
+        self.until(b'Checkpoint saved')
+        self.until('koji › edited'.encode())
+        os.write(self.fd, b'\x15/continue\r')
+        self.until(b'Recovered')
+        self.until('koji › '.encode())
+        os.write(self.fd, b'/exit\r')
+        self.until(b'RESTORED')
+
+    def test_collapsed_commands_and_local_expansion(self):
+        self.start('''
+import tempfile
+from unittest.mock import patch
+from koji.cli import main
+from tests.test_agent import response, call, message
+termios.tcsetwinsize(0, (24, 90))
+replies = [response(call('echo private-preview')), response(call('false', 'b')), response(message('All done'))]
+with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, XDG_STATE_HOME=root), \\
+        patch('koji.cli.load_key', return_value='offline-example'), \\
+        patch('koji.cli.Responses.create', side_effect=replies) as request, \\
+        patch('koji.cli.Shell.run', side_effect=[{'exit_code': 0}, {'exit_code': 1}]):
+    assert main() == 0
+    assert request.call_count == 3
+''')
+        self.until('koji › '.encode())
+        os.write(self.fd, b'begin\r')
+        before = self.until(b'All done')
+        self.assertNotIn(b'private-preview', before)
+        self.assertNotIn(b'exit 0', before)
+        self.assertEqual(before.count(b'Ran 2 commands'), 1)
+        self.assertIn(b'1 unsuccessful', before)
+        self.until('koji › '.encode())
+        os.write(self.fd, b'/tools\r')
+        self.until(b'$ echo private-preview')
+        self.until(b'$ false')
+        self.until(b'exit 1')
+        self.until('koji › '.encode())
+        os.write(self.fd, b'/clear\r/tools\r/exit\r')
+        self.until(b'No completed commands')
         self.until(b'RESTORED')

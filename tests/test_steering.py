@@ -117,3 +117,51 @@ class SteeringTests(unittest.TestCase):
                 self.assertIn('Title\n═════', out.getvalue())
             else:
                 self.assertEqual(out.getvalue(), '# **Title**\n\\x1b[2J\n')
+
+    def test_watchdog_preserves_command_and_discards_late_response(self):
+        from threading import Event
+        from koji.agent import Paused
+        release, finished = Event(), Event()
+        self.addCleanup(release.set)
+        self.agent.shell.run.return_value = {'exit_code': 0, 'output': 'saved'}
+
+        def reply(_, items, tools, *, on_text):
+            if len(items) == 1:
+                return response(call('make'))
+            release.wait(3)
+            on_text('obsolete')
+            finished.set()
+            return response(call('touch stale', 'b'))
+
+        self.agent.api.create.side_effect = reply
+        with patch('koji.agent.REQUEST_DEADLINE', .15), self.assertRaisesRegex(Paused, 'exceeded'):
+            self.agent.ask('start')
+        self.assertEqual(self.session.restore(self.agent), 'paused')
+        self.assertIn('saved', self.agent.history[-1]['output'])
+        self.agent.api.create.side_effect = [response(message('resumed'))]
+        self.assertEqual(self.agent.ask(None), 'resumed')
+        release.set()
+        self.assertTrue(finished.wait(1))
+        self.assertNotIn('obsolete', self.agent.composer._preview)
+        self.agent.shell.run.assert_called_once_with('make')
+        self.agent.emit.assert_called_once_with('resumed')
+
+    def test_steering_shutdown_wakes_transport(self):
+        from threading import Event
+        from koji.api import Responses
+        released = Event()
+        self.addCleanup(released.set)
+        self.agent.api = Responses('offline-example')
+        self.agent.max_turns = 1
+        def stalled():
+            self.agent.composer._feed(b'corrected\r')
+            released.wait(3)
+            raise OSError()
+        with patch('koji.api.HTTPSConnection') as connect:
+            conn = connect.return_value
+            conn.getresponse.side_effect = stalled
+            conn.sock.shutdown.side_effect = lambda how: released.set()
+            with self.assertRaises(TurnLimit):
+                self.agent.ask('begin')
+            conn.sock.shutdown.assert_called_once()
+        self.assertEqual(self.agent.history[-1]['content'], 'corrected')

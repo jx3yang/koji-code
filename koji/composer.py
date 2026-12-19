@@ -9,6 +9,7 @@ import termios
 import time
 import unicodedata
 
+from .images import Attachments, prompt_text
 from .markdown import _glyphs, cells, render
 from .terminal import color, display
 
@@ -116,8 +117,11 @@ def _insert(left, text):
 
 
 class Composer:
-    def __init__(self):
+    def __init__(self, attachments=None):
+        self.attachments = attachments or Attachments()
+        self._notice = None
         self._queue = []
+        self.pause = False
         self._preview = ""
         self._painted = 0
         self._recall = 0
@@ -127,7 +131,11 @@ class Composer:
         self._paste = None
         self._decode = codecs.getincrementaldecoder('utf-8')('replace')
 
-    def drain(self) -> list[str]:
+    @property
+    def interrupted(self):
+        return self.pause or bool(self._queue)
+
+    def drain(self):
         messages, self._queue = self._queue, []
         self._recall = 0
         self._saved = ''
@@ -138,6 +146,7 @@ class Composer:
 
     def take_draft(self) -> str:
         text = self._text()
+        self._notice = None
         self._left.clear()
         self._right.clear()
         self._paste = None
@@ -169,18 +178,27 @@ class Composer:
                 if self._escape in ('\033[', '\033O') or (ch in '0123456789;?' and len(self._escape) < 24):
                     continue
                 ch, self._escape = self._escape, ''
+            self._notice = None
             if ch.isprintable() or ch == '\u200d':
                 run.append(ch)
                 continue
             if run:
                 _insert(left, ''.join(run))
                 run.clear()
-            if ch == '\033[200~':
+            if ch == '\x07':  # Ctrl-G
+                self.pause = True
+            elif ch in ('\x16', '\033v', '\033V'):  # Ctrl-V or Alt-V outside text paste
+                try:
+                    _insert(left, self.attachments.paste())
+                except ValueError as exc:
+                    self._notice = str(exc)
+            elif ch == '\033[200~':
                 self._paste = []
             elif ch in ('\r', '\n'):
                 message = self._text()
+                content = self.attachments.submit(message)
                 if message.strip():
-                    self._queue.append(message)
+                    self._queue.append(content)
                 self._recall = 0
                 left.clear()
                 right.clear()
@@ -191,7 +209,7 @@ class Composer:
                 if 0 <= index <= len(self._queue):
                     self._recall = index
                     left.clear()
-                    _insert(left, self._queue[-index] if index else self._saved)
+                    _insert(left, prompt_text(self._queue[-index]) if index else self._saved)
                     right.clear()
             elif ch in ('\x7f', '\b') and left:
                 left.pop()
@@ -237,9 +255,12 @@ class Composer:
         width = max(1, (size.columns or 80) - 1)
         spinner = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[int(elapsed * 10) % 10]
         state = f'{spinner} {label} · {int(elapsed)}s'
-        if self._queue:
-            state = f'{len(self._queue)} queued · {state}'
-        prefix = _fit(state, max(1, width // 2)) + ' › '
+        if self.pause:
+            state = 'Pausing · ' + state
+        elif self._queue:
+            action = 'steering' if label.startswith('Thinking') else 'queued'
+            state = f'{len(self._queue)} {action} · {state}'
+        prefix = 'koji › '
         if cells(prefix) >= width:
             prefix = ''
         room = width - cells(prefix)
@@ -249,7 +270,7 @@ class Composer:
         if self._paste is not None:
             after = 'Pasting…'
         elif not before and not after:
-            after = 'Enter to steer · Ctrl-C stops'
+            after = 'Enter to steer · Ctrl-G pauses · Ctrl-C stops'
         space = room - cells(before)
         after = _fit(after, space) if space else ''
         if not self._right:
@@ -263,6 +284,9 @@ class Composer:
             for row in tail.split('\n')[-rows:]:
                 frame += color('  │ ', '36', stream) + row + '\r\n'
                 self._painted += 1
+        if size.lines != 1:
+            frame += color(_fit(self._notice or state, width), '36', stream) + '\r\n'
+            self._painted += 1
         print(frame + line + '\r\033[%dG' % (cells(prefix + before) + 1), end='', file=stream, flush=True)
 
     def _listen(self, fd, stop, label):

@@ -1,10 +1,11 @@
 """One Responses conversation and one model-facing tool."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import wait
 import json
 import time
 
-from .api import ApiError
-from .terminal import display, progress, info
+from .api import ApiError, ConnectionLost, Request
+from .images import prompt_text
+from .terminal import ToolActivity, display, progress, info
 
 
 INSTRUCTIONS = """You are koji-code, a coding agent in the user's working directory.
@@ -47,7 +48,11 @@ class Redirect(Exception):
     """Unwind a stale batch, including any nested workflow."""
 
 
-class TurnLimit(AgentError):
+class Paused(AgentError):
+    pass
+
+
+class TurnLimit(Paused):
     pass
 
 
@@ -71,6 +76,7 @@ class Agent:
         self.api, self.shell = api, shell
         self.approve, self.emit = approve, emit
         self.max_turns = max_turns
+        self.activity = ToolActivity()
         self.composer = None
         self.workflow = None
         self.modes = None
@@ -100,7 +106,13 @@ class Agent:
     def steer(self):
         """Apply submitted input only on the conversation thread, between actions."""
         messages = self.composer.drain() if self.composer else []
+        pause = self.composer and self.composer.pause
+        if pause:
+            self.composer.pause = False
         if not messages:
+            if pause:
+                self.checkpoint("paused")
+                raise Paused("Paused by operator.")
             return
         flow = self.workflow
         if flow:
@@ -117,7 +129,10 @@ class Agent:
             self.history.append({"role": "user", "content": message})
         self.checkpoint("working")
         for message in messages:
-            info("  ↳ You · " + display(message).replace("\n", "\n          "))
+            info("  ↳ You · " + display(prompt_text(message)).replace("\n", "\n          "))
+        if pause:
+            self.checkpoint("paused")
+            raise Paused("Paused by operator.")
         raise Redirect
 
     def record(self, call_id, result):
@@ -194,23 +209,41 @@ class Agent:
             start = time.monotonic()
             with self.progress("Running Bash"):
                 result = self.shell.run(command)
-            status = "timed out" if result.get("timed_out") else f"exit {result['exit_code']}"
-            info(f"    {status} · {time.monotonic() - start:.1f}s")
+            self.activity.record(command, result, time.monotonic() - start)
         self.record(call["call_id"], result)
+
+
+REQUEST_DEADLINE = 180  # Wall clock, including DNS, TLS and streaming keepalives.
+
+
+def request_batch(owner, batch):
+    workers = []
+    deadline = time.monotonic() + REQUEST_DEADLINE
+    try:
+        for agent, _, options in batch:
+            instructions = INSTRUCTIONS + (DELEGATION if agent.modes else "")
+            if agent is owner and owner.composer:
+                options = dict(options, on_text=owner.composer.preview)
+            worker = Request(agent.api.create, instructions, agent.history, [BASH], **options)
+            workers.append(worker)
+            worker.start()
+        futures = [worker.future for worker in workers]
+        while not all(f.done() for f in futures):
+            if owner.composer and owner.composer.interrupted:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            wait(futures, timeout=min(.05, remaining))
+        return [f.result() if f.done() else None for f in futures]
+    finally:
+        for worker in workers:
+            if not worker.future.done():
+                worker.stop()
 
 
 def run_group(owner, jobs, *, isolate_errors=False):
     """Overlap requests only. Charge one shared budget in submission order."""
-    def request(job):
-        agent, _, options = job
-        try:
-            instructions = INSTRUCTIONS + (DELEGATION if agent.modes else "")
-            if agent is owner and owner.composer:
-                options = dict(options, on_text=owner.composer.preview)
-            return agent.api.create(instructions, agent.history, [BASH], **options)
-        except ApiError as exc:
-            return exc
-
     pending = [job for job in jobs if job[0].answer is None]
     for agent, prompt, _ in pending:
         if prompt:
@@ -218,38 +251,42 @@ def run_group(owner, jobs, *, isolate_errors=False):
     if pending:
         owner.checkpoint("working")
     step = 0
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        while pending:
-            if owner.remaining == 0:
-                owner.checkpoint("paused")
-                raise TurnLimit("Request limit reached between steps.")
-            batch = pending[:owner.remaining]
-            step += 1
-            label = f"Thinking · step {step}"
-            if len(batch) > 1:
-                label += f" · {len(batch)} active"
-            if owner.remaining is not None:
-                label += f" · {owner.remaining} left"
-            with owner.progress(label):
-                responses = list(pool.map(request, batch)) if len(batch) > 1 else [request(batch[0])]
-            # Charge the full round before approval or interruption of any command.
-            for response in responses:
-                if isinstance(response, dict):
-                    for key in owner.usage:
-                        owner.usage[key] += (response.get("usage") or {}).get(key, 0)
-            if owner.remaining is not None:
-                owner.remaining -= len(batch)
-            owner.steer()
-            for index, ((agent, _, _), response) in enumerate(zip(batch, responses)):
-                try:
-                    if isinstance(response, ApiError):
-                        raise response
-                    agent.accept(response, owner.remaining == 0 and index == len(batch) - 1)
-                    owner.steer()
-                except (ApiError, ProtocolError) as exc:
-                    if not isolate_errors:
-                        raise
-                    agent.answer = f"FAIL\n{exc}"
-                    agent.checkpoint("complete")
-            pending = [job for job in pending if job[0].answer is None]
+    while pending:
+        if owner.remaining == 0:
+            owner.checkpoint("paused")
+            raise TurnLimit("Request limit reached between steps.")
+        batch = pending[:owner.remaining]
+        step += 1
+        label = f"Thinking · step {step}"
+        if len(batch) > 1:
+            label += f" · {len(batch)} active"
+        if owner.remaining is not None:
+            label += f" · {owner.remaining} left"
+        with owner.progress(label):
+            responses = request_batch(owner, batch)
+        # Charge the full round before approval or interruption of any command.
+        for response in responses:
+            if isinstance(response, dict):
+                for key in owner.usage:
+                    owner.usage[key] += (response.get("usage") or {}).get(key, 0)
+        if owner.remaining is not None:
+            owner.remaining -= len(batch)
+        owner.steer()
+        failure = next((r for r in responses if isinstance(r, ConnectionLost)), None)
+        if failure or any(response is None for response in responses):
+            owner.checkpoint("paused")
+            reason = failure or f"Model request exceeded {REQUEST_DEADLINE}s."
+            raise Paused(f"{reason} No proposals from this round ran.")
+        for index, ((agent, _, _), response) in enumerate(zip(batch, responses)):
+            try:
+                if isinstance(response, ApiError):
+                    raise response
+                agent.accept(response, owner.remaining == 0 and index == len(batch) - 1)
+                owner.steer()
+            except (ApiError, ProtocolError) as exc:
+                if not isolate_errors:
+                    raise
+                agent.answer = f"FAIL\n{exc}"
+                agent.checkpoint("complete")
+        pending = [job for job in pending if job[0].answer is None]
     return [agent.answer for agent, _, _ in jobs]

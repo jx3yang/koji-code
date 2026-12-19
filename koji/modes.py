@@ -48,7 +48,8 @@ def job(parent, key, prompt, *, shared=False, **options):
         scratch = Path(tempfile.mkdtemp(dir=parent.shell.scratch))
 
         def approve(command):
-            info(f"Swarm · {key}")
+            if not parent.activity.compact:
+                info(f"Swarm · {key}")
             allowed = parent.approve(command)
             if not allowed:
                 state["denied"] = True
@@ -59,6 +60,7 @@ def job(parent, key, prompt, *, shared=False, **options):
         if not resumed:
             state["history"] = context.copy() if key == "plan" else []
         child.history = state["history"]
+    child.activity = parent.activity
     child.composer = parent.composer
     child.answer = state.get("answer")
     if resumed:
