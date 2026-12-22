@@ -142,6 +142,7 @@ class Responses:
         # Keep the complete output array for replay, including encrypted reasoning.
         body = json.dumps({
             "model": model or self.model,
+            "text": {"verbosity": "low"},
             **({"reasoning": {"effort": effort}} if effort else {}),
             # Keep reusable policy in the cacheable prefix, outside saved history.
             "input": [{"role": "developer", "content": instructions}, *items],

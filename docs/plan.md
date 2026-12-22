@@ -19,6 +19,7 @@ Use three reproducible fixtures. Locate and fix a failing test, summarize a nois
 | Fixed overhead | Record UTF-8 bytes of instructions and tool definitions. A larger workspace must not increase this baseline. |
 | Context growth | Record input tokens per request, total output tokens and returned tool bytes. Keep byte and token counts separate. |
 | Task quality | Run independent checks against the resulting files and compare the answer with observed evidence. |
+| Answer quality | Ask a multi-part question with citations, then change one assumption. Check each part and citation against the source. The follow-up should explain what changes without repeating unchanged findings. |
 | Operator effort | Count approvals, refusals, interventions and elapsed time. |
 
 Run the same fixtures before and after prompt changes. Keep model and task settings fixed. Include a simulated CLI login failure caused by DNS. Check whether the agent tests connectivity, verifies a workaround and avoids requesting credentials or recommending a new login without evidence. Accept context savings only when the checks still pass. Use aggregate counts for reports and keep raw transcripts private.

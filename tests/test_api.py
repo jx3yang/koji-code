@@ -34,6 +34,7 @@ class ResponsesTests(unittest.TestCase):
         self.assertEqual(headers["Authorization"], "Bearer test-key")
         self.assertEqual(json.loads(body), {
             "model": "gpt-6.3-astra",
+            "text": {"verbosity": "low"},
             "input": [{"role": "developer", "content": "policy"}, *items],
             "tools": tools, "store": False,
             "include": ["reasoning.encrypted_content"],

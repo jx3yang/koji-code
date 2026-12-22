@@ -16,6 +16,10 @@ Keep three responsibilities separate.
 
 The agent loop owns the conversation. The model proposes commands. The CLI sets the approval policy for the session. Commands run automatically by default.
 
+## Answer style
+
+Give the result first, then the evidence and caveats needed to use it. Completeness means addressing the request, not exhausting the topic. On follow-ups, build on verified facts rather than restating them. Keep requested detail, citations and handoff context. Set `text.verbosity` to `low` for main and worker requests. This guides the response rather than imposing a token cap or reducing reasoning effort.
+
 ## One turn
 
 1. Send the user's task, short instructions and the enabled tool schemas. Do not enumerate the workspace or installed tools in advance.

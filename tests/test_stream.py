@@ -62,6 +62,7 @@ class StreamTests(unittest.TestCase):
         self.assertNotIn('instructions', body)
         self.assertEqual(body['input'], [{'role': 'developer', 'content': 'policy'}])
         self.assertIs(body['stream'], True)
+        self.assertEqual(body['text'], {'verbosity': 'low'})
         self.assertEqual(body['reasoning'], {'effort': 'high'})
         self.assertFalse(body['store'])
         self.assertTrue(stream.closed)
