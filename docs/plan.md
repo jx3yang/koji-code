@@ -5,6 +5,7 @@ Build the smallest complete coding loop first. Each stage has an observable exit
 ## 1. Prove the loop offline
 
 - Drive the agent with a scripted Responses client. Inspect every outbound request for the four native tools (`bash`, `agent`, `zerg`, `cook`) in main chat or just `bash` for children and `--no-auto`, the selected model and `store: false`.
+- Check both streaming and non-streaming requests: one leading developer message, no top-level `instructions`, and unmodified history on replay.
 - Test automatic execution in interactive and single-task modes. With `--ask`, check approval and refusal. Simulate an error and a final answer. Verify call IDs, replay order, usage totals and termination. Refusal must leave the workspace unchanged.
 - Exercise the runner in a disposable workspace. Verify a helper survives between commands in the same run, long output stays within its return budget, a timed-out command stops, `GODEBUG` passes through unchanged only when set, and the API key is absent from the child environment.
 - Run the suite without a network connection or real credentials. Keep any paid smoke test separate and opt-in.

@@ -24,6 +24,8 @@ The agent loop owns the conversation. The model proposes commands. The CLI sets 
 4. Match each tool result to its call ID. Return a compact status and bounded output. If the result is large, keep the full output in scratch and return a path so the agent can select the relevant lines.
 5. Continue until the final answer or a stop condition. Count actual API usage across requests, including input replay. Stop visibly on errors and limits.
 
+At request time, prepend Koji’s instructions as a single developer message rather than using top-level `instructions`. This makes the policy eligible for [prefix caching](https://developers.openai.com/api/docs/guides/prompt-caching/) on Astra. Cache hits still depend on prefix length and availability. Do not add the policy to saved history or promote user, repository or tool content to developer instructions.
+
 Use `store: false` and replay the required response items, including encrypted reasoning when returned. This keeps conversation state under client control. Each follow-up sends input again, so long runs can still grow expensive. Output limits bound individual results. They do not cap the whole conversation.
 
 ## Example workflow

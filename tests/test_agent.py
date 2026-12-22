@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from koji.agent import Agent, AgentError
+from koji.agent import Agent, AgentError, request_config
 from koji.api import ApiError, Responses
 from koji.cli import MODES
 from koji.shell import Shell
@@ -64,7 +64,11 @@ END"""
         agent.ask("Double 21", modes=MODES)
         requests = [json.loads(c.args[2]) for c in connection.return_value.request.call_args_list]
         self.assertEqual(len(requests), 4)
+        policy, _ = request_config(MODES)
         for req in requests:
+            self.assertNotIn("instructions", req)
+            self.assertEqual(req["input"][0], {"role": "developer", "content": policy})
+            self.assertEqual(req["input"][1:], agent.history[:len(req["input"]) - 1])
             self.assertEqual([t["name"] for t in req["tools"]], ["bash", "agent", "zerg", "cook"])
             self.assertFalse(req["parallel_tool_calls"])
             for t in req["tools"]:
@@ -81,7 +85,8 @@ END"""
                 self.assertFalse(t["parameters"]["additionalProperties"])
             self.assertEqual(req["model"], "gpt-6.3-astra")
             self.assertFalse(req["store"])
-        self.assertEqual(requests[1]["input"][1], reasoning)
+        self.assertEqual(agent.history[0], {"role": "user", "content": "Double 21"})
+        self.assertEqual(requests[1]["input"][2], reasoning)
         results = [item for item in requests[-1]["input"] if item.get("type") == "function_call_output"]
         self.assertEqual([r["call_id"] for r in results], ["a", "b", "c"])
         self.assertEqual(json.loads(results[1]["output"])["output"], "42\n")

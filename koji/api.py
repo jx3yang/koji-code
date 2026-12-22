@@ -143,8 +143,8 @@ class Responses:
         body = json.dumps({
             "model": model or self.model,
             **({"reasoning": {"effort": effort}} if effort else {}),
-            "instructions": instructions,
-            "input": items,
+            # Keep reusable policy in the cacheable prefix, outside saved history.
+            "input": [{"role": "developer", "content": instructions}, *items],
             "tools": tools,
             "parallel_tool_calls": False,
             "store": False,

@@ -59,6 +59,8 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(positions[0], len(first))  # no waiting for the second event
         self.assertEqual(answer, FINAL)
         body = json.loads(self.connection.request.call_args.args[2])
+        self.assertNotIn('instructions', body)
+        self.assertEqual(body['input'], [{'role': 'developer', 'content': 'policy'}])
         self.assertIs(body['stream'], True)
         self.assertEqual(body['reasoning'], {'effort': 'high'})
         self.assertFalse(body['store'])
