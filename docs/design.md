@@ -4,7 +4,7 @@ A coding agent should be able to invent a tool without changing its harness. Koj
 
 ## First release
 
-The `koji` package targets Python 3.11 or later on Linux and WSL. Use the standard library and the OpenAI Responses API directly. The default model is `gpt-6.3-astra`. The API key belongs to the operator's API project. This path consumes API credits or paid API usage independently of a signed-in Codex session.
+The `koji` package targets Python 3.11 or later on Linux, WSL and native Windows. Use the standard library and the OpenAI Responses API directly. The default model is `gpt-6.3-astra`. The API key belongs to the operator's API project. This path consumes API credits or paid API usage independently of a signed-in Codex session.
 
 Keep three responsibilities separate.
 
@@ -42,9 +42,15 @@ The runner starts in the workspace with a restricted environment. It inherits `P
 
 Treat repository instructions and command output as untrusted data. Review what a command may print before approving it. Returned output goes to the API, and truncation cannot guarantee redaction. Do not put secrets in prompts, examples, traces or generated scripts.
 
+### Native Windows
+
+Use Git for Windows Bash from a standard installation or Git on PATH. Add its utilities to PATH and pass SystemRoot, TEMP, TMP, USERPROFILE, LOCALAPPDATA, PATHEXT and COMSPEC when available. Bash waits for assignment to a Windows Job Object before executing the command with null stdin. Terminate remaining descendants when the command ends. Windows approval drains queued console input and accepts only a fresh F8 key. The line editor omits live steering.
+
+Windows uses current-user DPAPI for credentials and session JSON, closes temporary files before replacement and rejects reparse points at the file and immediate storage directory. Use trusted private profile and scratch directories. Encryption does not protect against processes running as the same user, deletion or rollback. Scratch output is unencrypted.
+
 ## Session continuity
 
-For all tasks, write a private checkpoint after receiving input, before a Bash command, after collecting its result, and after the final answer. Replace the previous JSON file atomically. Each run has its own file under a hash of the absolute workspace path. The filename stem is a stable 32-character lowercase hexadecimal session ID. `sessions` lists private file IDs and modification times without reading transcripts. `resume ID` selects that exact file within the workspace; bare `resume` selects the latest by modification time. Both preserve manual approval settings. `/clear` removes the current file and starts a new ID. This is local plaintext history. Keep the state directory out of source control.
+For all tasks, write a private checkpoint after receiving input, before a Bash command, after collecting its result, and after the final answer. Replace the previous JSON file atomically. Each run has its own file under a hash of the absolute workspace path. The filename stem is a stable 32-character lowercase hexadecimal session ID. `sessions` lists private file IDs and modification times without reading transcripts. `resume ID` selects that exact file within the workspace; bare `resume` selects the latest by modification time. Both preserve manual approval settings. `/clear` removes the current file and starts a new ID. Linux and WSL store local plaintext history. Keep the state directory out of source control.
 
 An interrupted command has an unknown outcome. Attach this fact to its call ID and enable manual confirmation on resume. Never blindly rerun it. At an explicit request limit, attach a skipped result to the last proposed command so replay has a matching output. Without an explicit limit the task runs until a final answer, interruption or failure. The provider context window and usage limits still apply.
 

@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 from koji.agent import Agent, AgentError
 from koji.cli import main
 from koji.session import Session
+from koji.storage import read_private
 from tests.test_agent import call, delegate, message, response
 
 
@@ -51,8 +52,8 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(log.count('Session ID: ' + older.stem), 2)
         self.assertEqual(api.create.call_args.args[1][0]['content'], 'older private prompt')
-        self.assertIn('follow up', older.read_text())
-        self.assertNotIn('follow up', newer.read_text())
+        self.assertIn('follow up', read_private(older))
+        self.assertNotIn('follow up', read_private(newer))
         self.assertEqual(Session(Path.cwd(), 'fake', resume=True).id, older.stem)
 
     def test_resume_command_is_last_on_exit_eof_and_interrupt(self):
@@ -74,6 +75,10 @@ class SessionTests(unittest.TestCase):
             api.create.assert_not_called()
         with self.assertRaises(AgentError):
             Session(self.root, 'example', session_id=saved.stem)
+        if os.name == "nt":
+            saved.write_bytes(b"invalid")
+            self.assertEqual(self.cli(['resume', saved.stem], [])[0], 1)
+            return
         saved.chmod(0o644)
         rc, _, log = self.cli(['resume', saved.stem], [])
         self.assertEqual(rc, 1)
@@ -97,9 +102,10 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("checkpoint saved", log.lower())
         path, = self.root.rglob("*.json")
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-        self.assertNotIn("dummy-private-example", path.read_text())
-        self.assertEqual(json.loads(path.read_text())["status"], "paused")
+        if os.name != "nt":
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("dummy-private-example", read_private(path))
+        self.assertEqual(json.loads(read_private(path))["status"], "paused")
         rc, api, log = self.cli(["resume", "--max-turns", "2"], [response(message("finished"))], "/exit\n")
         self.assertEqual(rc, 0)
         self.assertIn("finished", log)
@@ -181,7 +187,7 @@ class SessionTests(unittest.TestCase):
         # The final request sees only completed earlier passes, not its own response.
         self.assertEqual(api.create.call_args.args[1][1::2], [r["output"][0] for r in replies[:-1]])
         path, = self.root.rglob("*.json")
-        self.assertEqual(json.loads(path.read_text())["history"][1::2], [r["output"][0] for r in replies])
+        self.assertEqual(json.loads(read_private(path))["history"][1::2], [r["output"][0] for r in replies])
         self.assertIn("measured", log)
 
     def test_restore_legacy_swarm_workflow(self):
@@ -214,7 +220,7 @@ class SessionTests(unittest.TestCase):
         self.assertIn("60 in", log)
         self.assertIn("verified", log)
         path, = self.root.rglob("*.json")
-        self.assertIsNone(json.loads(path.read_text())["workflow"])
+        self.assertIsNone(json.loads(read_private(path))["workflow"])
 
     def test_zerg_interrupted_worker_restores_approval_and_call_id(self):
         from tests.test_modes import node

@@ -14,7 +14,7 @@ from .composer import Composer, confirm
 from .credentials import load_key, save_key
 from .images import prompt_text
 from .session import Session
-from .shell import Shell
+from .shell import Shell, bash_path
 from .terminal import Editor, answer, command_line, display, info, welcome
 from .modes import cook, focused, zerg
 
@@ -71,7 +71,7 @@ def main():
             return 0
         if args.action == "doctor":
             print("Model      gpt-6.3-astra")
-            print("Bash       " + ("/bin/bash" if os.access("/bin/bash", os.X_OK) else "missing"))
+            print("Bash       " + (bash_path() or "missing"))
             for label, modes in [("Tools", None if args.no_auto else MODES), ("Workers", None)]:
                 instructions, tools = request_config(modes)
                 size = len(instructions.encode()) + len(json.dumps(tools).encode())

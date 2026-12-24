@@ -17,7 +17,7 @@ $buffer.WriteTo([Console]::OpenStandardOutput())
 
 def clipboard_png():
     commands = []
-    if os.getenv('WSL_DISTRO_NAME') or os.getenv('WSL_INTEROP') or 'microsoft' in os.uname().release.lower():
+    if os.name == 'nt' or os.getenv('WSL_DISTRO_NAME') or os.getenv('WSL_INTEROP') or 'microsoft' in os.uname().release.lower():
         commands.append(['powershell.exe', '-NoProfile', '-NonInteractive', '-STA', '-Command', _WINDOWS])
     if os.getenv('WAYLAND_DISPLAY'):
         commands.append(['wl-paste', '--no-newline', '--type', 'image/png'])

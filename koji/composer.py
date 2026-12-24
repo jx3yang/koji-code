@@ -6,7 +6,8 @@ from itertools import chain
 import os
 from select import select
 import sys
-import termios
+if os.name != "nt":
+    import termios
 import time
 import unicodedata
 
@@ -77,6 +78,17 @@ def confirm(question):
     """One fresh y/yes and Enter. Never consult Readline, its history or a draft."""
     if not (sys.stdin.isatty() and sys.stderr.isatty()):
         return False
+    if os.name == "nt":
+        import msvcrt
+        print(display(question), end='', file=sys.stderr, flush=True)
+        while msvcrt.kbhit():
+            msvcrt.getwch()
+        # A pasted line of text cannot supply a console function key.
+        print(' [F8 approves, any other key denies] ', end='', file=sys.stderr, flush=True)
+        key = msvcrt.getwch()
+        allowed = key in ('\x00', '\xe0') and msvcrt.getwch() == 'B' and not msvcrt.kbhit()
+        print('yes' if allowed else 'no', file=sys.stderr, flush=True)
+        return allowed
     with _keyboard() as fd:
         print(display(question), end='', file=sys.stderr, flush=True)
         _reply(fd, discard=True)  # tcflush could discard just the opening marker

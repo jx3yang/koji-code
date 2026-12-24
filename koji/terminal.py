@@ -109,7 +109,7 @@ class Editor:
         self.readline = None
         self.commands = commands
         self.attachments = Attachments()
-        if sys.stdin.isatty() and sys.stdout.isatty():
+        if os.name != "nt" and sys.stdin.isatty() and sys.stdout.isatty():
             try:
                 import readline
             except ImportError:
@@ -146,7 +146,7 @@ class Editor:
     def read(self, draft=""):
         while True:
             task = self._line(draft)
-            if not self.readline or task.split(maxsplit=1)[:1] != ['/image']:
+            if not sys.stdin.isatty() or task.split(maxsplit=1)[:1] != ['/image']:
                 break
             draft = task.lstrip()[len('/image'):].removeprefix(' ')
             try:
@@ -176,7 +176,9 @@ class Editor:
             finally:
                 self.readline.set_startup_hook()
         else:
-            task = input()
+            task = input("koji> " + display(draft) if sys.stdin.isatty() else "")
+            if task.strip() not in ("/clear", "/exit") and task.strip():
+                task = draft + task
         return task
 
     def clear(self):

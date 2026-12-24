@@ -1,7 +1,8 @@
 """Offline Linux PTY tests. The child has a real controlling terminal."""
 import io
 import os
-import pty
+if os.name != "nt":
+    import pty
 import select
 import subprocess
 import sys
@@ -119,6 +120,15 @@ class ComposerTests(unittest.TestCase):
             composer._feed(b'\r')
             self.assertEqual(composer.drain(), [text])
 
+    @unittest.skipUnless(os.name == "nt", "Windows console")
+    def test_windows_approval_requires_fresh_function_key(self):
+        with patch('sys.stdin.isatty', return_value=True), patch('sys.stderr') as stream, \
+                patch('msvcrt.kbhit', side_effect=[True, False, False, False]), \
+                patch('msvcrt.getwch', side_effect=['y', '\x00', 'B', 'y']):
+            stream.isatty.return_value = True
+            self.assertTrue(confirm('run?'))
+            self.assertFalse(confirm('run?'))
+
     def test_noninteractive(self):
         stdin, stderr = io.StringIO('yes\n'), io.StringIO()
         with patch('sys.stdin', stdin), patch('sys.stderr', stderr):
@@ -128,6 +138,8 @@ class ComposerTests(unittest.TestCase):
         self.assertEqual(stderr.getvalue(), '')
 
     def start(self, code):
+        if os.name == "nt":
+            self.skipTest("Linux PTY")
         self.fd, slave = pty.openpty()
         self.addCleanup(os.close, self.fd)
         blocker, self.release = os.pipe()
@@ -435,7 +447,8 @@ with patch('koji.images.clipboard_png', return_value=b'png'):
         from koji.images import clipboard_png
         png = b'\x89PNG\r\n\x1a\nexample'
         with patch.dict(os.environ, {'WAYLAND_DISPLAY': 'wayland-0', 'DISPLAY': ':0'}, clear=True), \
-                patch('koji.images.os.uname', return_value=os.uname_result(('Linux', '', 'linux', '', ''))), \
+                patch('koji.images.os.name', 'posix'), \
+                patch('koji.images.os.uname', create=True, return_value=unittest.mock.Mock(release='linux')), \
                 patch('koji.images.shutil.which', return_value=True), \
                 patch('koji.images.subprocess.run') as run:
             run.side_effect = [OSError(), subprocess.CompletedProcess([], 0, png)]

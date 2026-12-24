@@ -1,4 +1,5 @@
 import io
+import sys
 import json
 from pathlib import Path
 import tempfile
@@ -49,7 +50,7 @@ print(21 * 2)
 END"""
         turns = [
             response(reasoning, call(program)),
-            response(call('python3 "$KOJI_TMP/double.py"', "b")),
+            response(call(f'"{Path(sys.executable).as_posix()}" "$KOJI_TMP/double.py"', "b")),
             response(call("touch denied", "c")),
             response(message("42")),
         ]
@@ -89,7 +90,7 @@ END"""
         self.assertEqual(requests[1]["input"][2], reasoning)
         results = [item for item in requests[-1]["input"] if item.get("type") == "function_call_output"]
         self.assertEqual([r["call_id"] for r in results], ["a", "b", "c"])
-        self.assertEqual(json.loads(results[1]["output"])["output"], "42\n")
+        self.assertEqual(json.loads(results[1]["output"])["output"].splitlines(), ["42"])
         self.assertIn("denied", results[2]["output"])
         self.assertFalse((self.cwd / "denied").exists())
         self.assertEqual(self.answers, ["42"])

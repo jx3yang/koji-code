@@ -1,12 +1,28 @@
 # koji-code
 
-Koji is a terminal coding agent for Linux and WSL. It can run commands, send a focused task to a fresh worker, coordinate a team, or test competing solutions against a baseline. It needs only Python 3.11+ and Bash to run.
+Koji is a terminal coding agent for Linux, WSL and native Windows. It can run commands, send a focused task to a fresh worker, coordinate a team, or test competing solutions against a baseline. It needs only Python 3.11+ and Bash to run.
 
 [Quick start](#start) · [Architecture](#how-koji-works) · [Agent](#agent) · [Zerg](#zerg) · [Offline demo](#operation-second-hatchery) · [Cook](#cook) · [Model routing](#worker-models-and-effort) · [Screenshots and steering](#terminal-and-recovery) · [Resume](#resume)
 
 ## Start
 
 **Koji runs Bash commands as your user without asking by default.** Use `--ask` to review commands and delegations before they run, as in this first task. A request like “do not edit files” is not a permission boundary.
+
+### Windows PowerShell
+
+Install Python 3.11+ and Git for Windows. Check that `python --version` works. From the checkout run
+
+```powershell
+.\koji-code.cmd auth
+.\koji-code.cmd doctor
+.\koji-code.cmd --ask
+```
+
+Use `.\koji-code.cmd` wherever the examples show `./koji-code`. Use `python` for `python3`. Commands run through Git Bash. Press F8 to approve or any other key to deny. Use `/paste` for multiline input and `/image` for a screenshot, then type your question or submit an empty line to discard it. Native Windows uses line input without Readline completion, live steering or Ctrl-G pause.
+
+Run `auth` after moving from WSL unless you set `OPENAI_API_KEY`. Windows encrypts saved credentials and checkpoints with your account's DPAPI key. WSL history does not migrate automatically. Keep your profile, state and temporary folders private.
+
+### Linux and WSL
 
 From a fresh terminal:
 
@@ -43,11 +59,11 @@ Child agents can use Bash but cannot delegate through the tool interface. The ma
 
 In chat or `./koji-code run`, ask for a mode by name or let Koji choose. To guarantee a mode, use its CLI or slash command. Here are three ways to approach the same slow parser:
 
-| Your question | Mode | What carries forward? |
+| Your question | Mode | What carries forward` |
 | --- | --- | --- |
-| Where does the parser spend time? | [Agent](#agent) | One worker's report |
-| Can we change the parser without breaking callers? | [Zerg](#zerg) | Direct prerequisite reports, then an integration review |
-| How much faster can we make it? | [Cook](#cook) | The baseline, trials and findings in one conversation |
+| Where does the parser spend time` | [Agent](#agent) | One worker's report |
+| Can we change the parser without breaking callers` | [Zerg](#zerg) | Direct prerequisite reports, then an integration review |
+| How much faster can we make it` | [Cook](#cook) | The baseline, trials and findings in one conversation |
 
 ### Agent
 
@@ -135,7 +151,7 @@ Start `./koji-code` (or `./koji-code --ask`) for interactive chat. Answers rende
 
 **Paste a screenshot.** Copy a screenshot, then press **Alt-V** at `koji ›`, even while Koji is working. Ctrl-V also works if your terminal forwards it. On WSL2, Windows Terminal may reserve Ctrl-V for text paste. If your terminal intercepts both shortcuts, type `/image` and press Enter at the idle prompt instead. Add your question beside `[Image #1]` and press Enter to send. Delete the marker before submitting to omit the image. Use your terminal's usual text paste shortcut (often Ctrl-Shift-V) for text.
 
-Screenshot paste supports clipboard PNGs up to 10 MiB each via `wl-paste` (Wayland, package `wl-clipboard`), `xclip` (X11), or Windows PowerShell (WSL). Only this feature needs a clipboard helper. Submitted images go to the API, count toward usage, and persist in plaintext checkpoints for replay. Crop out sensitive information first.
+Screenshot paste supports clipboard PNGs up to 10 MiB each via `wl-paste` (Wayland, package `wl-clipboard`), `xclip` (X11), or Windows PowerShell (WSL). Only this feature needs a clipboard helper. Submitted images go to the API, count toward usage, and persist in checkpoints for replay. Crop out sensitive information first.
 
 **Steer while Koji works.** Type a correction like `Skip the refactor. Just write a failing test.` and press Enter while the spinner is visible. Koji echoes your correction when it takes effect. You can send multiple corrections or leave an unfinished draft for the next prompt. Long drafts wrap across rows without inserting newlines. If the draft exceeds the terminal height, the visible rows follow the cursor. In the default compact view, your draft stays visible as Koji switches between thinking and running commands.
 
@@ -143,7 +159,7 @@ Screenshot paste supports clipboard PNGs up to 10 MiB each via `wl-paste` (Wayla
 - During Bash, corrections queue until the command finishes or hits its timeout. Koji records the result first; changes are not rolled back.
 - Steering during Agent, Zerg or Cook stops the remaining plan and returns control to the main conversation. Use a new mode command at idle to start a fresh plan. While busy, input is conversation text, not slash commands.
 - Steering needs an interactive terminal with Readline. Single-task commands, pipes and `TERM=dumb` do not use the live composer. Input is only persistent after handoff to the conversation thread.
-- At an approval prompt, type a fresh `y` or `yes` and Enter to approve. The prompt does not use history, queued text or bracketed paste.
+- On Linux and WSL, at an approval prompt, type a fresh `y` or `yes` and Enter to approve. The prompt does not use history, queued text or bracketed paste.
 
 **Recover without restarting.** Press **Ctrl-G** during thinking to stop waiting and return to the prompt with your draft intact. During Bash, the pause takes effect after the result is saved. A lost connection or a model round exceeding **180 seconds total**, including streaming time, also pauses the task. Koji saves a checkpoint and discards all proposals from that round. Type `/continue` to retry with a fresh request budget, or give new instructions in main chat. A paused delegation requires `/continue` or `/clear`. There are no automatic retries. Single-task commands exit with code 2 on pause; use `./koji-code resume`.
 
@@ -165,12 +181,12 @@ Koji prints a **session ID** at startup and a ready-to-copy resume command when 
 
 Interrupted tasks continue immediately and may incur API charges. Completed sessions open for a follow-up. To import trusted task notes from before checkpointing was available, use `./koji-code resume --from-file ./notes.md`. This sends the notes as a new prompt. Check the notes before running them with automatic Bash execution.
 
-All conversations, including active mode steps, are saved as private plaintext JSON under `~/.local/state/koji-code/` or `$XDG_STATE_HOME/koji-code/`. They include prompts, tool results and usage totals. Checkpoints persist until removed. Use `/continue` after a pause or `resume` after exiting to finish pending steps without rerunning completed ones. Scratch files can expire between continuations. Verify the workspace when resuming a task interrupted during a command. Koji enables `--ask` for uncertain outcomes.
+All conversations, including active mode steps, are saved as private JSON (encrypted on Windows) under `~/.local/state/koji-code/` or `$XDG_STATE_HOME/koji-code/`. They include prompts, tool results and usage totals. Checkpoints persist until removed. Use `/continue` after a pause or `resume` after exiting to finish pending steps without rerunning completed ones. Scratch files can expire between continuations. Verify the workspace when resuming a task interrupted during a command. Koji enables `--ask` for uncertain outcomes.
 
 ## What runs
 
 - Bash commands **run automatically** by default. In a terminal, Koji shows the running command on one temporary status line, then groups completed commands into a muted count, elapsed time and any failures between answers. Type `/tools` at idle to inspect the last task’s commands and exit statuses locally without rerunning them. This list resets on a new task, continuation, `/clear` or exit. Use `./koji-code --verbose` to see individual previews as they run. Redirected stderr and dumb terminals retain individual previews.
-- `--ask` always displays the full command before approval. Use `./koji-code --ask` or `./koji-code --ask run "your task"` to require confirmation for each command. In that mode only `y` or `yes` approves execution. Ctrl-C stops the session.
+- `--ask` always displays the full command before approval. Use `./koji-code --ask` or `./koji-code --ask run "your task"` to require confirmation for each command. Approve with F8 on Windows or `y` or `yes` and Enter on Linux and WSL. Ctrl-C stops the session.
 - Bash runs as your user with filesystem and network access. **There is no OS sandbox.** Check scripts, file paths and output before approving. A command can still read secrets from disk. Use an isolated account or container for untrusted code.
 - Each command starts in your launch directory with a small environment, closed stdin and a 120-second timeout. Koji passes through `GODEBUG` if set. For example, `GODEBUG=netedns0=0 ./koji-code` disables EDNS0 for Go tools such as `gh` in that session. Scripts in `$KOJI_TMP` persist between commands until session exit. Workspace edits persist after exit.
 - Command output goes to the API. Koji sends up to 8 KiB of merged output per call and keeps larger logs in scratch for selective reads. Disk use is not capped. The exact API key is checked before sending, but other secrets are not automatically filtered.

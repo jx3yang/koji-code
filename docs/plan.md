@@ -4,6 +4,8 @@ Build the smallest complete coding loop first. Each stage has an observable exit
 
 ## 1. Prove the loop offline
 
+On native Windows run `python -B -m unittest discover -s tests -v` and `.\koji-code.cmd doctor` from PowerShell. Check Git Bash discovery, scratch paths containing spaces, timeouts, interrupted pipelines, DPAPI round trips and rejection of damaged files. Linux PTY and permission checks require a separate Linux run.
+
 - Drive the agent with a scripted Responses client. Inspect every outbound request for the four native tools (`bash`, `agent`, `zerg`, `cook`) in main chat or just `bash` for children and `--no-auto`, the selected model and `store: false`.
 - Check both streaming and non-streaming requests: one leading developer message, no top-level `instructions`, and unmodified history on replay.
 - Test automatic execution in interactive and single-task modes. With `--ask`, check approval and refusal. Simulate an error and a final answer. Verify call IDs, replay order, usage totals and termination. Refusal must leave the workspace unchanged.

@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import re
 import stat
-import tempfile
+from .storage import private, read_private, write_private
 import uuid
 
 from .agent import AgentError
@@ -23,7 +23,7 @@ class Session:
         folder = root / "koji-code" / hashlib.sha256(os.fsencode(cwd.resolve())).hexdigest()
         folder.mkdir(parents=True, mode=0o700, exist_ok=True)
         check = folder.lstat()
-        if not stat.S_ISDIR(check.st_mode) or check.st_uid != os.getuid() or check.st_mode & 0o077:
+        if not stat.S_ISDIR(check.st_mode) or not private(check):
             raise AgentError("Expected a private session directory owned by you.")
         return folder
 
@@ -35,7 +35,7 @@ class Session:
             if not SESSION_ID.fullmatch(path.stem):
                 continue
             info = path.lstat()
-            if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077:
+            if stat.S_ISREG(info.st_mode) and private(info):
                 entries.append((info.st_mtime_ns, path))
         return sorted(entries, reverse=True)
 
@@ -67,19 +67,13 @@ class Session:
         payload = json.dumps(data, ensure_ascii=False)
         if self.key in payload:
             raise AgentError("Stopped before saving a session containing the configured API key.")
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=self.path.parent, delete=False) as f:
-            try:
-                f.write(payload)
-                f.flush()
-                os.replace(f.name, self.path)
-            finally:
-                Path(f.name).unlink(missing_ok=True)
+        write_private(self.path, payload)
 
     def restore(self, agent):
         info = self.path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        if not stat.S_ISREG(info.st_mode) or not private(info):
             raise AgentError("Refusing to load a non-private checkpoint.")
-        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data = json.loads(read_private(self.path))
         if data.get("version") != 1 or data.get("cwd") != self.cwd:
             raise AgentError("Checkpoint belongs to another directory or version.")
         self.ask = data.get("ask", False)

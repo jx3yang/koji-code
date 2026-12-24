@@ -15,14 +15,15 @@ class ShellTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.cwd = Path(tmp.name).resolve()
         self.scratch = self.cwd / "scratch dir"
+        self.pwd = "pwd -W" if os.name == "nt" else "pwd"
         self.shell = Shell(self.cwd, self.scratch)
 
     def test_environment_and_exit_code(self):
         with patch.dict(os.environ, OPENAI_API_KEY="secret", BASH_ENV="/dev/null", GH_TOKEN="secret"):
             result = self.shell.run(
-                'printf "%s" "$PWD|$KOJI_TMP|$OPENAI_API_KEY$GH_TOKEN$BASH_ENV"; echo failed >&2; exit 7'
+                f'printf "%s" "$({self.pwd})|$KOJI_TMP|$OPENAI_API_KEY$GH_TOKEN$BASH_ENV"; echo failed >&2; exit 7'
             )
-        self.assertEqual(result, {"exit_code": 7, "output": f"{self.cwd}|{self.scratch}|failed\n", "timed_out": False})
+        self.assertEqual(result, {"exit_code": 7, "output": f"{self.cwd.as_posix()}|{self.scratch.as_posix()}|failed\n", "timed_out": False})
         self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_godebug_is_inherited_only_when_set(self):
@@ -34,8 +35,8 @@ class ShellTests(unittest.TestCase):
 
     def test_generated_helper_survives_across_calls(self):
         self.shell.run('echo "echo helper" > "$KOJI_TMP/helper.sh"; cd /')
-        result = self.shell.run('bash "$KOJI_TMP/helper.sh"; pwd')
-        self.assertEqual(result["output"], f"helper\n{self.cwd}\n")
+        result = self.shell.run('bash "$KOJI_TMP/helper.sh"; ' + self.pwd)
+        self.assertEqual(result["output"], f"helper\n{self.cwd.as_posix()}\n")
         self.assertEqual(result["exit_code"], 0)
 
     def test_large_output(self):
@@ -46,7 +47,8 @@ class ShellTests(unittest.TestCase):
         self.assertTrue(result["output"].endswith("end"))
         path = Path(result["full_output_path"])
         self.assertEqual(path.parent, self.scratch)
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(path.read_text(), "start" + "1".zfill(100000) + "end")
 
     def test_binary_and_tiny_output_limits(self):
@@ -57,10 +59,9 @@ class ShellTests(unittest.TestCase):
 
     def test_timeout_kills_pipeline(self):
         shell = Shell(self.cwd, self.scratch, timeout=0.2)
-        with patch("koji.shell.os.killpg", wraps=os.killpg) as killpg:
-            result = shell.run("printf started; sleep 20 | cat")
+        result = shell.run("printf started; sleep 20 | cat")
         self.assertEqual(result, {"exit_code": 124, "output": "started", "timed_out": True})
-        self.assertEqual(killpg.call_args.args[1], signal.SIGKILL)
+        self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_interrupt_kills_group_and_removes_log(self):
         wait = subprocess.Popen.wait
@@ -72,5 +73,9 @@ class ShellTests(unittest.TestCase):
         with patch.object(subprocess.Popen, "wait", autospec=True, side_effect=interrupted) as mocked:
             with self.assertRaises(KeyboardInterrupt):
                 self.shell.run("sleep 20")
-            self.assertEqual(mocked.call_args.args[0].returncode, -signal.SIGKILL)
+            code = mocked.call_args.args[0].returncode
+            if os.name == "nt":
+                self.assertTrue(code)
+            else:
+                self.assertEqual(code, -signal.SIGKILL)
         self.assertEqual(list(self.scratch.iterdir()), [])

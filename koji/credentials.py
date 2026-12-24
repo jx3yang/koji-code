@@ -3,7 +3,7 @@ import getpass
 import os
 from pathlib import Path
 import stat
-import tempfile
+from .storage import private, read_private, write_private
 import warnings
 
 
@@ -23,14 +23,9 @@ def load_key():
         return validate(os.environ["OPENAI_API_KEY"])
     path = location()
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        return validate(read_private(path))
     except FileNotFoundError:
         raise ValueError("Run koji-code auth or set OPENAI_API_KEY first.") from None
-    with os.fdopen(fd, encoding="utf-8") as f:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise ValueError(f"Expected a private file owned by you. Check permissions on {path}.")
-        return validate(f.read())
 
 
 def save_key():
@@ -43,16 +38,13 @@ def save_key():
             raise ValueError("Open a terminal to enter a key securely.") from None
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     parent = path.parent.lstat()
-    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid():
+    owned = private(parent) if os.name == "nt" else parent.st_uid == os.getuid()
+    if not stat.S_ISDIR(parent.st_mode) or not owned:
         raise ValueError("Use a private configuration directory owned by you.")
-    path.parent.chmod(0o700)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as tmp:
-        try:
-            tmp.write(key + "\n")
-            tmp.flush()
-            os.replace(tmp.name, path)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
-    print(f"Saved {path} (0600). No API request made.")
+    if os.name != "nt":
+        path.parent.chmod(0o700)
+    write_private(path, key + "\n")
+    protection = "Windows DPAPI" if os.name == "nt" else "0600"
+    print(f"Saved {path} ({protection}). No API request made.")
     if os.environ.get("OPENAI_API_KEY"):
         print("OPENAI_API_KEY takes precedence while it is set.")
