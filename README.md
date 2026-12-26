@@ -1,6 +1,6 @@
 # koji-code
 
-Koji is a terminal coding agent for Linux, WSL and native Windows. It can run commands, send a focused task to a fresh worker, coordinate a team, or test competing solutions against a baseline. It needs only Python 3.11+ and Bash to run.
+Koji is a terminal coding agent for Linux, WSL and native Windows. It can run commands, send a focused task to a fresh worker, coordinate a team, or test competing solutions against a baseline. The reference CLI requires Python 3.11+ and Bash. The [native Rust preview](rust/README.md) runs without Python and uses the same session and credential locations.
 
 [Quick start](#start) · [Architecture](#how-koji-works) · [Agent](#agent) · [Zerg](#zerg) · [Offline demo](#operation-second-hatchery) · [Cook](#cook) · [Model routing](#worker-models-and-effort) · [Screenshots and steering](#terminal-and-recovery) · [Resume](#resume)
 

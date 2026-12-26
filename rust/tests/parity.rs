@@ -1,0 +1,100 @@
+//! cargo test --offline --test parity -- --ignored
+
+use koji_code::{
+    Mode, RequestSpec, Secret, Status, Tier, Usage,
+    api::Responses,
+    prompts::request_config,
+    session::{Checkpoint, Selection, Session, Workflow},
+};
+use serde_json::{Value, json};
+use std::{path::Path, process::Command};
+
+#[test]
+#[ignore = "requires the Python reference; uses current-user DPAPI on Windows"]
+fn python_parity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let state = root.join("state");
+    let session = Session::open_in(&state, root, Selection::New).unwrap();
+    let key = Secret::new("offline-parity-placeholder").unwrap();
+    let mut checkpoint = Checkpoint {
+        ask: true,
+        status: Status::Paused,
+        history: vec![json!({"role":"user", "content":"Synthetic task λ"})],
+        usage: Usage {
+            input_tokens: 17,
+            output_tokens: 3,
+        },
+        workflow: Some(Workflow::new(Mode::Agent, json!("Synthetic worker"))),
+    };
+    session.save(&checkpoint, &key).unwrap();
+
+    let mut python = Command::new(if cfg!(windows) { "python" } else { "python3" });
+    python.env_clear().env("HOME", root);
+    #[cfg(windows)]
+    python.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+    #[cfg(unix)]
+    python.env("PATH", std::env::var_os("PATH").unwrap());
+    let output = python
+        .args(["-I", "-B", "-S"])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parity.py"))
+        .arg(session.id())
+        .current_dir(root)
+        .env("USERPROFILE", root)
+        .env("TEMP", root)
+        .env("TMP", root)
+        .env("XDG_STATE_HOME", state)
+        .output()
+        .expect("launch native Python 3");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut reference: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reference["restored"], json!(checkpoint), "Rust → Python");
+
+    let api = Responses::new(key);
+    let mut check = |name: &str, auto: bool, tier: Option<Tier>| {
+        let (instructions, tools) = request_config(auto);
+        let route = tier.map(Tier::route);
+        let body = api
+            .body(RequestSpec {
+                instructions,
+                tools,
+                history: checkpoint.history.clone(),
+                model: route.and_then(|(model, _)| model.map(String::from)),
+                effort: route.map(|(_, effort)| effort),
+                stream: auto,
+            })
+            .unwrap();
+        let expected = reference["requests"]
+            .as_object_mut()
+            .unwrap()
+            .remove(name)
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            expected,
+            "{name}"
+        );
+    };
+    check("main", true, None);
+    check("no-auto", false, None);
+    for tier in [Tier::Tiny, Tier::Small, Tier::Medium, Tier::Large] {
+        check(tier.as_str(), false, Some(tier));
+    }
+    assert_eq!(
+        reference["requests"],
+        json!({}),
+        "untested reference routes"
+    );
+
+    // Require a changed checkpoint, not just a successful reread of our own file.
+    checkpoint
+        .history
+        .push(json!({"role":"assistant", "content":"Python ✓"}));
+    checkpoint.status = Status::Complete;
+    checkpoint.workflow = None;
+    assert_eq!(session.restore().unwrap(), checkpoint, "Python → Rust");
+}

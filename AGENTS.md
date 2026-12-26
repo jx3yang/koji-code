@@ -2,7 +2,8 @@
 
 Preserve four native tools in main chat: `bash`, `agent`, `zerg` and `cook`. Children and `--no-auto` requests get Bash only. Start focused workers, Zerg nodes and integration checks with fresh histories. Prefer task-specific scripts in `$KOJI_TMP` to adding tools, prompt catalogs or runtime dependencies.
 
-- Start in `koji/agent.py` for conversation flow, `koji/api.py` for transport and `koji/shell.py` for execution.
+- For the Rust preview, see `rust/README.md`. Run the locked Rust tests and cross-language parity check when changing the native engine or shared contracts. Keep both launch paths usable until cutover.
+- For the Python reference, start in `koji/agent.py` for conversation flow, `koji/api.py` for transport and `koji/shell.py` for execution.
 - Read `docs/design.md` before changing trust boundaries. Keep command approval outside the model. Never print credentials or commit runtime logs.
 - Reproduce bugs with a small offline test. Run `python3 -B -m unittest discover -s tests -v` and `git diff --check`. Keep real API usage opt-in.
 - For prompt changes, report the instruction and schema byte count from `./koji-code doctor`. Assess task success alongside context cost.
