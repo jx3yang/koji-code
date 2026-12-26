@@ -10,4 +10,5 @@ api_key
 dist/
 build/
 *.egg-info/
+/target/
 /rust/target/

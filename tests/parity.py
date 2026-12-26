@@ -5,7 +5,8 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+# Import directly from the pinned git archive; never use a global installation.
+sys.path.insert(0, str(Path.cwd() / "reference.zip"))
 from koji import agent, api
 from koji.session import Session
 

@@ -2,9 +2,9 @@
 
 A coding agent should be able to invent a tool without changing its harness. Koji provides four native functions: `bash(command)` for execution, `agent(task, tier)` for a focused assignment, `zerg(task)` for coordinated work and `cook(task)` for measured improvement. The model can combine installed commands, inspect their help, or write a small program for the current problem. A new task should rarely require a new dependency in Koji.
 
-## First release
+## Runtime
 
-The `koji` package targets Python 3.11 or later on Linux, WSL and native Windows. Use the standard library and the OpenAI Responses API directly. The default model is `gpt-6.3-astra`. The API key belongs to the operator's API project. This path consumes API credits or paid API usage independently of a signed-in Codex session.
+The `koji-code` Rust package builds the CLI and `koji_code` library for Windows and Linux (including WSL). It uses Hyper, Tokio and native TLS for the OpenAI Responses API. The default model is `gpt-6.3-astra`. The API key belongs to the operator's API project. This path consumes API credits or paid API usage independently of a signed-in Codex session.
 
 Keep three responsibilities separate.
 
@@ -15,6 +15,8 @@ Keep three responsibilities separate.
 | Shell runner | Bash process, workspace, scratch directory, output limits and cleanup |
 
 The agent loop owns the conversation. The model proposes commands. The CLI sets the approval policy for the session. Commands run automatically by default.
+
+`src/agent.rs` owns dispatch and replay. `src/api.rs` serializes history by reference from an isolated request snapshot. `src/workflows.rs` schedules delegated work. `src/cli/` owns the UI and one-turn Nightwire bridge. CLI main chat defaults to medium effort and low verbosity; workspace settings do not override worker routes or bridge policy. Each request opens a new connection, with no automatic retries.
 
 ## Answer style
 
@@ -56,13 +58,13 @@ An interrupted command has an unknown outcome. Attach this fact to its call ID a
 
 ## Interactive input and presentation
 
-Readline owns the idle prompt. During blocking work a single temporary cbreak reader owns terminal input and draws status above an editable `koji ›` draft on stderr. The draft wraps by display cells without modifying input. It takes space from the preview before scrolling around the cursor. Repaint tracks rows below the cursor as well as total height. It restores terminal state before returning control to the conversation thread. Only that thread applies submitted messages, mutates history and checkpoints. Approval reads a fresh reply without Readline after discarding typeahead; a `proposed` checkpoint is distinct from `executing` so recovery can say when no command ran.
+The native line editor owns the idle prompt. On Linux during blocking work a single temporary cbreak reader owns terminal input and draws status above an editable `koji ›` draft on stderr. The draft wraps by display cells without modifying input. It takes space from the preview before scrolling around the cursor. Repaint tracks rows below the cursor as well as total height. It restores terminal state before returning control to the conversation thread. Only that thread applies submitted messages, mutates history and checkpoints. Approval reads a fresh reply outside the editor after discarding typeahead; a `proposed` checkpoint is distinct from `executing` so recovery can say when no command ran.
 
-Alt-V or Ctrl-V in the composer or Readline (also `/image` at idle) explicitly requests a PNG from a local clipboard helper. Drafts share in-memory attachment markers across terminal handoffs. Only markers retained on submission produce Responses `input_image` data URLs alongside `input_text`. These are private plaintext checkpoint data replayed with chat, never expanded into terminal history or steering echoes. No model tool is added.
+Alt-V or Ctrl-V in the composer or idle editor (also `/image` at idle) explicitly requests a PNG from a local clipboard helper. Drafts share in-memory attachment markers across terminal handoffs. Only markers retained on submission produce Responses `input_image` data URLs alongside `input_text`. These are private checkpoint data (DPAPI on Windows) replayed with chat, never expanded into terminal history or steering echoes. No model tool is added.
 
-For interactive main requests, text-only SSE deltas update a transient preview. A validated `response.completed` object is required for replay and execution. There is no automatic retry after disconnect. Worker and noninteractive requests use JSON. Terminal answers use a line-oriented Markdown subset on sanitized text, with approximate Unicode cell widths. Piped stdout and dumb terminals keep the Markdown source.
+For interactive main requests with streaming enabled, text-only SSE deltas update a transient preview. A validated `response.completed` object is required for replay and execution. There is no automatic retry after disconnect. Worker and noninteractive requests use JSON. Terminal answers use a line-oriented Markdown subset on sanitized text, with approximate Unicode cell widths. Piped stdout and dumb terminals keep the Markdown source.
 
-Each request runs on a daemon thread with a snapshot of the history list. The conversation thread polls futures at most 50 ms apart. Enter interrupts the wait for the whole round. Ctrl-G, transport loss or a 180-second wall-clock deadline pauses the task for explicit continuation. On interruption, suppress further previews and attempt socket shutdown; never join a stuck DNS or TLS worker. A late connection checks cancellation before POST. No worker applies responses or writes checkpoints. This is local abandonment, not guaranteed remote cancellation; a billed request may lack reported usage.
+Each request runs on a disposable thread with its own Tokio runtime and a history snapshot. The conversation thread checks the response channel at most 50 ms apart. On Linux, Enter interrupts the wait for the whole round. Ctrl-G on Linux, transport loss or a wall-clock deadline (180 seconds by default) pauses the task for explicit continuation. On interruption, suppress further previews and cancel the request future; never join a stuck DNS or TLS worker. A late connection checks cancellation before POST. No worker applies responses or writes checkpoints. This is local abandonment, not guaranteed remote cancellation; a billed request may lack reported usage.
 
 Charge the whole batch against the request budget, then apply steering before accepting any response. At a Bash boundary record its result first. Steering unwinds the old schedule, closes an outstanding parent delegation if present, checkpoints ordered user messages, and continues on the main agent with the remaining budget. Abandoned private worker histories are not merged. A stopped workflow can leave workspace changes. Drafts and the submission queue are in memory until handoff; a hard stop before the boundary can lose them.
 

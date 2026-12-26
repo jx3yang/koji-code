@@ -1,9 +1,9 @@
-#!/usr/bin/env -S python3 -I
-"""Run the checkout from any working directory, without installation."""
-from pathlib import Path
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from koji.cli import main
-
-raise SystemExit(main())
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd)
+bin="$root/target/release/koji-code"
+if [ ! -x "$bin" ]; then
+    echo "Build Koji with cargo build --release --locked from $root first." >&2
+    exit 1
+fi
+exec "$bin" "$@"

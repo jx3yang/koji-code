@@ -14,6 +14,22 @@ use std::{path::Path, process::Command};
 fn python_parity() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
+    // Pin the last Python implementation, not a mutable branch or user's checkout.
+    let archive = Command::new("git")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "archive",
+            "--format=zip",
+            "01b0d01f900f05235e41c12ee5774813f519a9e5",
+            "koji",
+        ])
+        .output()
+        .expect("git archive");
+    assert!(
+        archive.status.success(),
+        "Fetch the python-reference tag before testing parity"
+    );
+    std::fs::write(root.join("reference.zip"), archive.stdout).unwrap();
     let state = root.join("state");
     let session = Session::open_in(&state, root, Selection::New).unwrap();
     let key = Secret::new("offline-parity-placeholder").unwrap();

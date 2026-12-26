@@ -1,0 +1,3 @@
+# Preserve the installed path used by Nightwire and existing build scripts.
+[build]
+target-dir = "target"

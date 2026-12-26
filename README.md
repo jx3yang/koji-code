@@ -1,6 +1,6 @@
 # koji-code
 
-Koji is a terminal coding agent for Linux, WSL and native Windows. It can run commands, send a focused task to a fresh worker, coordinate a team, or test competing solutions against a baseline. The reference CLI requires Python 3.11+ and Bash. The [native Rust preview](rust/README.md) runs without Python and uses the same session and credential locations.
+Koji is a terminal coding agent for Linux, WSL and native Windows. It can run commands, send a focused task to a fresh worker, coordinate a team, or test competing solutions against a baseline. Koji is a native Rust executable. Python is not required.
 
 [Quick start](#start) · [Architecture](#how-koji-works) · [Agent](#agent) · [Zerg](#zerg) · [Offline demo](#operation-second-hatchery) · [Cook](#cook) · [Model routing](#worker-models-and-effort) · [Screenshots and steering](#terminal-and-recovery) · [Resume](#resume)
 
@@ -8,27 +8,35 @@ Koji is a terminal coding agent for Linux, WSL and native Windows. It can run co
 
 **Koji runs Bash commands as your user without asking by default.** Use `--ask` to review commands and delegations before they run, as in this first task. A request like “do not edit files” is not a permission boundary.
 
+### Install
+
+Download a Windows x86-64, Linux x86-64 or Linux ARM64 package from a successful [Native Koji build](https://github.com/jx3yang/koji-code/actions/workflows/native.yml). Extract the artifact, verify the inner archive against its `.sha256` file and unpack it. Run the extracted `koji-code.exe` or `koji-code` directly. Install Git for Windows on Windows, or Bash and OpenSSL 3 on Linux.
+
+For source builds, install current stable Rust and Cargo. Run `cargo build --locked --release` after updating the checkout. The launchers below use `target/release` and preserve your working directory. Alternatively, `cargo install --locked --path .` puts the executable on your Cargo path.
+
 ### Windows PowerShell
 
-Install Python 3.11+ and Git for Windows. Check that `python --version` works. From the checkout run
+For a source build, install Git for Windows, Rust (MSVC) and Visual Studio C++ Build Tools with the Windows SDK. From the repository root:
 
 ```powershell
+cargo build --release --locked
 .\koji-code.cmd auth
 .\koji-code.cmd doctor
 .\koji-code.cmd --ask
 ```
 
-Use `.\koji-code.cmd` wherever the examples show `./koji-code`. Use `python` for `python3`. Commands run through Git Bash. Press F8 to approve or any other key to deny. Use `/paste` for multiline input and `/image` for a screenshot, then type your question or submit an empty line to discard it. Native Windows uses line input without Readline completion, live steering or Ctrl-G pause.
+Use `.\koji-code.cmd` wherever the examples show `./koji-code`. Commands run through Git Bash. Press F8 to approve or any other key to deny. Use `/paste` for multiline input and `/image` for a screenshot, then type your question or submit an empty line to discard it. Native Windows supports history and completion at idle, but not live steering or Ctrl-G pause.
 
 Run `auth` after moving from WSL unless you set `OPENAI_API_KEY`. Windows encrypts saved credentials and checkpoints with your account's DPAPI key. WSL history does not migrate automatically. Keep your profile, state and temporary folders private.
 
 ### Linux and WSL
 
-From a fresh terminal:
+For a source build install a C compiler, `pkg-config` and OpenSSL development headers (`libssl-dev` on Ubuntu), then run:
 
 ```bash
 git clone https://github.com/jx3yang/koji-code.git
 cd koji-code
+cargo build --release --locked
 ./koji-code auth
 ./koji-code doctor
 ./koji-code --ask run "Check the test suite and explain one gap. Do not edit files."
@@ -108,8 +116,8 @@ Zerg uses StarCraft names for the roles you see in the terminal. The number afte
 **StarCraft-inspired offline demo.** Establish a second base before the Terran patrol returns. From the repository root, run either mission without an API key:
 
 ```bash
-python3 -m examples.zerg                 # 350 minerals: expand
-python3 -m examples.zerg --minerals 250  # 50 minerals short: hold position
+./koji-code demo                 # 350 minerals: expand
+./koji-code demo --minerals 250  # 50 minerals short: hold position
 ```
 
 The Overmind dispatches two Overlords in parallel: one scouts the expansion site, the other checks the mineral reserve. With at least 300 minerals, a Drone morphs into a Hatchery and an Overseer checks for larvae. Otherwise, Koji blocks both tasks and the Cerebrate reports how much more to mine.
@@ -145,23 +153,39 @@ The Overmind assesses each node separately. For `agent` calls, the main model ch
 
 To bypass planning, use `./koji-code agent --tier tiny "Locate the CLI entry point"` or `/agent --tier small Run the parser tests and summarize failures`. Explicit Agent commands default to `medium`. Koji displays the model and effort at dispatch. Your API project needs access to the selected models; Koji does not silently switch models on failure. Zerg planning, final integration and Cook use Astra at high effort.
 
+## Main chat settings
+
+The native CLI sends **medium** reasoning effort and low text verbosity by default. The idle status bar shows the current preferences; progress and notices temporarily replace it. Use these commands at the idle prompt. They apply to the next main chat request without clearing history, not to delegated workers or the bridge.
+
+| Command | Values |
+| --- | --- |
+| `/model ID` | Model ID, e.g. `gpt-6.3-astra` |
+| `/effort LEVEL` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `default` to omit effort |
+| `/verbosity LEVEL` | `low`, `medium`, `high` |
+| `/stream STATE` | `on` or `off` (interactive terminal only) |
+| `/max-tokens N` | Output cap ≥16, including reasoning tokens; `default` removes it |
+| `/service-tier TIER` | `auto`, `default`, `flex`, `priority`, or `unset` to omit the field |
+| `/timeout SECONDS` | 1–86400, default 180 |
+
+`/settings` prints all preferences. `/settings save` writes workspace defaults alongside private sessions for future native chat, run and resume invocations. `/settings reset` restores built-in defaults in memory; save again to persist the reset. Model support varies; the API validates combinations. Model and service tier changes can affect cost.
+
 ## Terminal and recovery
 
 Start `./koji-code` (or `./koji-code --ask`) for interactive chat. Answers render as terminal Markdown, including tables, lists, quotes, links and fenced code with colored diffs. Main chat streams a rolling preview above the input line. Only the completed answer stays in the transcript. `NO_COLOR=1` disables styling; redirect stdout for plain Markdown.
 
-**Paste a screenshot.** Copy a screenshot, then press **Alt-V** at `koji ›`, even while Koji is working. Ctrl-V also works if your terminal forwards it. On WSL2, Windows Terminal may reserve Ctrl-V for text paste. If your terminal intercepts both shortcuts, type `/image` and press Enter at the idle prompt instead. Add your question beside `[Image #1]` and press Enter to send. Delete the marker before submitting to omit the image. Use your terminal's usual text paste shortcut (often Ctrl-Shift-V) for text.
+**Paste a screenshot.** Copy a screenshot, then press **Alt-V** at `koji ›`, including while Koji is working on Linux. Ctrl-V also works if your terminal forwards it. On WSL2, Windows Terminal may reserve Ctrl-V for text paste. If your terminal intercepts both shortcuts, type `/image` and press Enter at the idle prompt instead. Add your question beside `[Image #1]` and press Enter to send. Delete the marker before submitting to omit the image. Use your terminal's usual text paste shortcut (often Ctrl-Shift-V) for text.
 
-Screenshot paste supports clipboard PNGs up to 10 MiB each via `wl-paste` (Wayland, package `wl-clipboard`), `xclip` (X11), or Windows PowerShell (WSL). Only this feature needs a clipboard helper. Submitted images go to the API, count toward usage, and persist in checkpoints for replay. Crop out sensitive information first.
+Screenshot paste supports clipboard PNGs up to 10 MiB each via `wl-paste` (Wayland, package `wl-clipboard`), `xclip` (X11), or Windows PowerShell (Windows or WSL). Only this feature needs a clipboard helper. Submitted images go to the API, count toward usage, and persist in checkpoints for replay. Crop out sensitive information first.
 
 **Steer while Koji works.** Type a correction like `Skip the refactor. Just write a failing test.` and press Enter while the spinner is visible. Koji echoes your correction when it takes effect. You can send multiple corrections or leave an unfinished draft for the next prompt. Long drafts wrap across rows without inserting newlines. If the draft exceeds the terminal height, the visible rows follow the cursor. In the default compact view, your draft stays visible as Koji switches between thinking and running commands.
 
 - During thinking, Enter interrupts the local wait immediately. Koji discards the entire superseded round, checkpoints your messages in order and starts a new request with the updated conversation. It cannot edit a request already sent to the API. Interrupted requests count toward the turn limit and may still be billed even if usage totals are unavailable.
 - During Bash, corrections queue until the command finishes or hits its timeout. Koji records the result first; changes are not rolled back.
 - Steering during Agent, Zerg or Cook stops the remaining plan and returns control to the main conversation. Use a new mode command at idle to start a fresh plan. While busy, input is conversation text, not slash commands.
-- Steering needs an interactive terminal with Readline. Single-task commands, pipes and `TERM=dumb` do not use the live composer. Input is only persistent after handoff to the conversation thread.
+- Steering needs an interactive Linux terminal. Single-task commands, pipes and `TERM=dumb` do not use the live composer. Input is only persistent after handoff to the conversation thread.
 - On Linux and WSL, at an approval prompt, type a fresh `y` or `yes` and Enter to approve. The prompt does not use history, queued text or bracketed paste.
 
-**Recover without restarting.** Press **Ctrl-G** during thinking to stop waiting and return to the prompt with your draft intact. During Bash, the pause takes effect after the result is saved. A lost connection or a model round exceeding **180 seconds total**, including streaming time, also pauses the task. Koji saves a checkpoint and discards all proposals from that round. Type `/continue` to retry with a fresh request budget, or give new instructions in main chat. A paused delegation requires `/continue` or `/clear`. There are no automatic retries. Single-task commands exit with code 2 on pause; use `./koji-code resume`.
+**Recover without restarting.** On Linux, press **Ctrl-G** during thinking to stop waiting and return to the prompt with your draft intact. During Bash, the pause takes effect after the result is saved. A lost connection or a model round exceeding the configured deadline (default **180 seconds total**), including streaming time, also pauses the task. Koji saves a checkpoint and discards all proposals from that round. Type `/continue` to retry with a fresh request budget, or give new instructions in main chat. A paused delegation requires `/continue` or `/clear`. There are no automatic retries. Single-task commands exit with code 2 on pause; use `./koji-code resume`.
 
 Edit your prompt with the arrow keys and recall prompts with ↑ and ↓. Tab completes slash commands. Bracketed paste keeps multiple lines together in compatible terminals. Use `/paste` followed by text and a final `/end` line for explicit multiline input. `/usage` displays token totals. `/exit` leaves a checkpoint and `/clear` removes the current conversation and its checkpoint.
 
@@ -195,7 +219,13 @@ All conversations, including active mode steps, are saved as private JSON (encry
 ## Develop
 
 ```bash
-python3 -B -m unittest discover -s tests -v
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo test --locked --test parity -- --ignored
+cargo test --locked --release --lib replay_cost -- --ignored --nocapture
 ```
 
-Tests run offline with simulated model responses and real Bash. See the [design](docs/design.md), [delivery plan](docs/plan.md) and [agent guide](AGENTS.md).
+The regular tests use scripted responses and real Bash. Only the optional parity test needs Python 3.11+ and Git history (`git fetch origin tag python-reference` for a shallow clone). It imports the frozen reference from a temporary Git archive, compares request payloads across tiers and round-trips an isolated session. The last command measures local serialization on synthetic histories, not model latency.
+
+See [design](docs/design.md), [acceptance checks](docs/plan.md), [Nightwire and rollback](rust/README.md) and [agent guide](AGENTS.md).

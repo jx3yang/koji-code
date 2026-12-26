@@ -184,3 +184,32 @@ fn sessions_lists_ids_and_resume_restores_approval_without_requests() {
     let (_, log) = cli(root, &["resume", "../invalid"], "", FAKE, 1);
     assert!(log.contains("Invalid session ID"));
 }
+
+// Nightwire probes a missing session over the same one-line transport before
+// any model call. The executable must not leak UI output into the protocol.
+#[test]
+fn bridge_rejects_invalid_session_before_auth_or_execution() {
+    let root = tempfile::tempdir().unwrap();
+    let request = serde_json::json!({
+        "prompt": "offline probe", "session": "invalid", "model": null, "effort": null,
+        "images": [], "writable": true, "network": true, "windows_access": false,
+        "full_host": true, "sandbox": null
+    });
+    let (out, err) = cli(
+        root.path(),
+        &["bridge"],
+        &format!(
+            "{request}
+"
+        ),
+        "invalid key",
+        1,
+    );
+    assert!(err.is_empty());
+    assert_eq!(out.lines().count(), 1);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&out).unwrap(),
+        serde_json::json!({"type":"error", "reason":"session"})
+    );
+    assert_eq!(root.path().read_dir().unwrap().count(), 0);
+}

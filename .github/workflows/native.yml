@@ -7,15 +7,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        include:
+          - os: windows-latest
+            package: koji-code-windows-x86_64
+          - os: ubuntu-24.04
+            package: koji-code-linux-x86_64
+          - os: ubuntu-24.04-arm
+            package: koji-code-linux-aarch64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: rust
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -26,3 +30,25 @@ jobs:
       - run: cargo +stable test --locked
       - run: cargo +stable test --locked --test parity -- --ignored
       - run: cargo +stable build --locked --release
+      - name: Check Windows launcher and package the executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $result = .\koji-code.cmd demo --minerals 300
+          if ($LASTEXITCODE -ne 0 -or $result -notmatch 'Expansion secured') { throw 'Demo failed' }
+          $file = '${{ matrix.package }}.zip'
+          Compress-Archive -Path target/release/koji-code.exe,README.md -DestinationPath $file
+          "$((Get-FileHash $file).Hash.ToLowerInvariant())  $file" | Set-Content -Encoding ascii "$file.sha256"
+      - name: Check Linux launcher and package the executable
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          ./koji-code demo --minerals 300 | grep -F 'Expansion secured'
+          file='${{ matrix.package }}.tar.gz'
+          tar -czf "$file" README.md -C target/release koji-code
+          sha256sum "$file" > "$file.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.package }}
+          path: ${{ matrix.package }}.*
+          if-no-files-found: error
