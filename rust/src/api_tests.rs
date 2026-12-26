@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 fn client() -> Responses {
@@ -37,6 +38,47 @@ fn request_prefix_and_replay() {
     let body = strict_json(&client().body(req).unwrap()).unwrap();
     assert_eq!(body["reasoning"], json!({"effort":"high"}));
     assert_eq!(body["model"], "override");
+}
+
+#[test]
+fn request_bytes_preserve_order_escaping_and_optional_fields() {
+    let mut req = request(true);
+    req.model = Some(String::new());
+    req.instructions = "policy\n\"test\"".into();
+    req.verbosity = Some(crate::Verbosity::High);
+    req.max_output_tokens = Some(512);
+    req.service_tier = Some(crate::ServiceTier::Flex);
+    req.effort = Some(crate::Effort::None);
+    req.deadline = Some(Duration::from_secs(4));
+    req.history
+        .push(json!({"type":"reasoning","encrypted_content":"opaque","extra":[null,1]}));
+    let mut api = client();
+    api.model = "fallback".into();
+    let expected = concat!(
+        r#"{"model":"fallback","text":{"verbosity":"high"},"max_output_tokens":512,"#,
+        r#""service_tier":"flex","reasoning":{"effort":"none"},"#,
+        r#""input":[{"role":"developer","content":"policy\n\"test\""},"#,
+        r#"{"role":"user","content":"question"},"#,
+        r#"{"type":"reasoning","encrypted_content":"opaque","extra":[null,1]}],"#,
+        r#""tools":[{"type":"function","name":"bash"}],"parallel_tool_calls":false,"#,
+        r#""store":false,"include":["reasoning.encrypted_content"],"stream":true}"#
+    );
+    assert_eq!(api.body(req).unwrap(), expected.as_bytes());
+}
+
+#[test]
+fn replay_can_outgrow_reservation_and_still_checks_the_complete_body() {
+    let marker = r#"synthetic-"quoted\marker"#;
+    let api = Responses::new(Secret::new(marker).unwrap());
+    let mut req = request(false);
+    // Each NUL expands to six bytes, well beyond the capacity estimate.
+    let text = "\0".repeat(16 * 1024);
+    req.history
+        .push(json!({"type":"function_call_output","call_id":"call-1","output":text}));
+    let body = api.body(req.clone()).unwrap();
+    assert_eq!(strict_json(&body).unwrap()["input"][2], req.history[1]);
+    req.history[1]["output"] = format!("{text}{marker}").into();
+    assert!(matches!(api.body(req), Err(Error::Api(_))));
 }
 
 #[test]

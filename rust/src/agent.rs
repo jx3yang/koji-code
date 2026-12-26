@@ -205,9 +205,11 @@ fn parse_call(item: &Value) -> Result<Call> {
     {
         return Err(invalid());
     }
-    let proposal: Proposal =
-        serde_json::from_value(json!({"name":item["name"], "arguments":arguments}))
-            .map_err(|_| invalid())?;
+    let proposal: Proposal = serde_json::from_value(Value::from_iter([
+        ("name", item["name"].clone()),
+        ("arguments", arguments),
+    ]))
+    .map_err(|_| invalid())?;
     if proposal.value().trim().is_empty() || proposal.value().contains('\0') {
         return Err(invalid());
     }
@@ -254,11 +256,17 @@ fn inspect(items: &History) -> Result<(String, Option<Call>)> {
     Ok((spoken.join("\n"), call))
 }
 
+// json! serializes its arguments into new Values. Move the owned payloads instead,
+// especially for image data URLs and already encoded tool output.
 fn output(id: &str, text: String) -> Value {
-    json!({"type":"function_call_output", "call_id":id, "output":text})
+    Value::from_iter([
+        ("type", "function_call_output".into()),
+        ("call_id", id.into()),
+        ("output", Value::String(text)),
+    ])
 }
 fn user(content: Content) -> Value {
-    json!({"role":"user", "content":content})
+    Value::from_iter([("role", "user".into()), ("content", content)])
 }
 
 impl Agent {
@@ -652,18 +660,19 @@ impl Agent {
         self.check_cancel()?;
         let mode = proposal.mode();
         let value = proposal.value();
+        let error = |message: &str| json!({"error":message}).to_string();
         let result = if mode.is_some() && (key.is_some() || !self.config.auto) {
-            json!({"error":"Delegation disabled. Do not retry."})
+            error("Delegation disabled. Do not retry.")
         } else if mode.is_none() && value.trim_start().starts_with("koji:") {
-            json!({"error":"Legacy koji: commands are disabled. Use only available native tools."})
+            error("Legacy koji: commands are disabled. Use only available native tools.")
         } else if !io.approve(&proposal, self.state.ask)? {
             if let Some(key) = key {
                 self.flow_mut().steps.get_mut(key).unwrap().denied = true;
             }
             if mode.is_some() {
-                json!({"error":"User denied this delegation. Do not retry it."})
+                error("User denied this delegation. Do not retry it.")
             } else {
-                json!({"error":"User denied this command. Do not retry it."})
+                error("User denied this command. Do not retry it.")
             }
         } else if let Some(mode) = mode {
             self.check_cancel()?;
@@ -685,9 +694,9 @@ impl Agent {
             let runner = job.runner.as_deref().unwrap_or(self.runner.as_ref());
             let result = runner.run(value)?;
             io.command_finished(value, &result, start.elapsed());
-            json!(result)
+            serde_json::to_string(&result).expect("ToolResult is JSON")
         };
-        self.history(key).push(output(&id, result.to_string()));
+        self.history(key).push(output(&id, result));
         self.save(Status::Working, io)?;
         Ok(())
     }

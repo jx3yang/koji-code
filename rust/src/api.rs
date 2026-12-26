@@ -7,10 +7,11 @@ use http_body_util::{BodyExt, Full};
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
 use serde::{
-    Deserialize, Deserializer,
+    Deserialize, Deserializer, Serialize, Serializer,
     de::{self, MapAccess, SeqAccess, Visitor},
+    ser::SerializeSeq,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::time::Duration;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -29,6 +30,69 @@ pub struct Responses {
     pub model: String,
 }
 
+// Keep the developer prefix out of saved history and serialize replay in place.
+struct Input<'a> {
+    instructions: &'a str,
+    history: &'a [Value],
+}
+
+impl Serialize for Input<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Developer<'a> {
+            role: &'static str,
+            content: &'a str,
+        }
+        let mut seq = serializer.serialize_seq(Some(self.history.len() + 1))?;
+        seq.serialize_element(&Developer {
+            role: "developer",
+            content: self.instructions,
+        })?;
+        for item in self.history {
+            seq.serialize_element(item)?;
+        }
+        seq.end()
+    }
+}
+
+#[derive(Serialize)]
+struct Text {
+    verbosity: crate::Verbosity,
+}
+
+#[derive(Serialize)]
+struct Reasoning {
+    effort: crate::Effort,
+}
+
+#[derive(Serialize)]
+struct Body<'a> {
+    model: &'a str,
+    text: Text,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_output_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_tier: Option<crate::ServiceTier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<Reasoning>,
+    input: Input<'a>,
+    tools: &'a [Value],
+    parallel_tool_calls: bool,
+    store: bool,
+    include: [&'static str; 1],
+    stream: bool,
+}
+
+// Walk the replay structure without scanning the bytes of tool logs or images.
+fn string_bytes(value: &Value) -> usize {
+    match value {
+        Value::String(s) => s.len(),
+        Value::Array(items) => items.iter().map(string_bytes).sum(),
+        Value::Object(obj) => obj.values().map(string_bytes).sum(),
+        _ => 0,
+    }
+}
+
 impl Responses {
     pub fn new(key: Secret) -> Self {
         Self {
@@ -38,35 +102,41 @@ impl Responses {
     }
 
     pub fn body(&self, req: RequestSpec) -> Result<Vec<u8>> {
-        let mut data = json!({
-            "model":req.model.filter(|s| !s.is_empty()).as_ref().unwrap_or(&self.model),
-            "text":{"verbosity":req.verbosity.unwrap_or(crate::Verbosity::Low)}
-        });
-        if let Some(tokens) = req.max_output_tokens {
-            data["max_output_tokens"] = tokens.into();
-        }
-        if let Some(tier) = req.service_tier {
-            data["service_tier"] = tier.as_str().into();
-        }
-        if let Some(effort) = req.effort {
-            data["reasoning"] = json!({"effort":effort});
-        }
-        let mut input = Vec::with_capacity(req.history.len() + 1);
-        input.push(json!({"role":"developer","content":req.instructions}));
-        input.extend(req.history);
-        data["input"] = Value::Array(input);
-        data["tools"] = Value::Array(req.tools);
-        data["parallel_tool_calls"] = false.into();
-        data["store"] = false.into();
-        data["include"] = json!(["reasoning.encrypted_content"]);
-        data["stream"] = req.stream.into();
-        let text = data.to_string();
-        if self.key.in_json(&text) {
+        let data = Body {
+            model: req
+                .model
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&self.model),
+            text: Text {
+                verbosity: req.verbosity.unwrap_or(crate::Verbosity::Low),
+            },
+            max_output_tokens: req.max_output_tokens,
+            service_tier: req.service_tier,
+            reasoning: req.effort.map(|effort| Reasoning { effort }),
+            input: Input {
+                instructions: &req.instructions,
+                history: &req.history,
+            },
+            tools: &req.tools,
+            parallel_tool_calls: false,
+            store: false,
+            include: ["reasoning.encrypted_content"],
+            stream: req.stream,
+        };
+        // Leave 4 KiB for policy/tools and 25% for keys and escaping. This avoids
+        // a late reallocation on large replays; it is a hint, never a size limit.
+        let replay = req.history.iter().map(string_bytes).sum::<usize>();
+        let mut bytes = Vec::with_capacity(4096 + replay + replay / 4);
+        let encode_error = || Error::Api("Could not encode request.".into());
+        serde_json::to_writer(&mut bytes, &data).map_err(|_| encode_error())?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| encode_error())?;
+        if self.key.in_json(text) {
             return Err(Error::Api(
                 "Request stopped because its content includes the configured API key.".into(),
             ));
         }
-        Ok(text.into_bytes())
+        Ok(bytes)
     }
 
     pub async fn create_async(

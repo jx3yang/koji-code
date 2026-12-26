@@ -156,6 +156,29 @@ fn scripted(replies: Vec<Response>) -> (Agent, Ui, Arc<Mutex<Vec<RequestSpec>>>)
 }
 
 #[test]
+fn history_wrappers_move_owned_payloads() {
+    let parts = json!([
+        {"type":"input_text","text":"inspect"},
+        {"type":"input_image","image_url":"A".repeat(65536)}
+    ]);
+    let url = parts[1]["image_url"].as_str().unwrap().as_ptr();
+    let message = user(parts);
+    assert_eq!(
+        message["content"][1]["image_url"]
+            .as_str()
+            .unwrap()
+            .as_ptr(),
+        url
+    );
+
+    let encoded = json!({"output":"line\n".repeat(1024)}).to_string();
+    let ptr = encoded.as_ptr();
+    let item = output("call-1", encoded);
+    assert_eq!(item["output"].as_str().unwrap().as_ptr(), ptr);
+    assert_eq!(result(&item)["output"], "line\n".repeat(1024));
+}
+
+#[test]
 fn main_replay_status_and_schema() {
     let reasoning = json!({"type":"reasoning","encrypted_content":"opaque"});
     let mut tool = bash("inspect");
@@ -176,7 +199,10 @@ fn main_replay_status_and_schema() {
     let r = &requests[1];
     assert_eq!(r.history[1], reasoning);
     assert_eq!(r.history[4]["call_id"], "bash-id");
-    assert_eq!(result(&r.history[4])["output"], "scratch 0");
+    assert_eq!(
+        r.history[4]["output"],
+        r#"{"exit_code":0,"output":"scratch 0","timed_out":false}"#
+    );
     assert_eq!(
         r.tools
             .iter()
@@ -815,4 +841,67 @@ fn steering_abandons_both_parallel_workers_and_returns_to_main() {
     assert_eq!(a.remaining, Some(0));
     assert!(io.approvals.is_empty());
     assert!(a.state.workflow.is_none());
+}
+
+// Offline only. Run with cargo test --release --lib replay_cost -- --ignored --nocapture
+#[test]
+#[ignore = "synthetic replay timing, not a pass/fail performance threshold"]
+fn replay_cost() {
+    use crate::{Secret, api::Responses};
+    use sha2::{Digest, Sha256};
+    use std::hint::black_box;
+
+    fn median<T>(runs: u32, f: impl Fn() -> T) -> Duration {
+        black_box(f());
+        let mut times = [Duration::ZERO; 11];
+        for time in &mut times {
+            let start = Instant::now();
+            for _ in 0..runs {
+                black_box(f());
+            }
+            *time = start.elapsed() / runs;
+        }
+        times.sort();
+        times[5]
+    }
+
+    let api = Responses::new(Secret::new("dummy-test-credential").unwrap());
+    let (instructions, tools) = request_config(true);
+    let mut req = RequestSpec {
+        instructions,
+        tools,
+        history: vec![user("inspect".into())],
+        ..Default::default()
+    };
+    let measure = |req: &RequestSpec, runs| {
+        let body = api.body(req.clone()).unwrap();
+        let time = median(runs, || api.body(black_box(req).clone()).unwrap());
+        eprintln!(
+            "{} bytes, {:x}, median {time:?}",
+            body.len(),
+            Sha256::digest(&body)
+        );
+    };
+    measure(&req, 2000);
+    let text = json!({
+        "exit_code":0,"output":"a line of \"tool\" output\n".repeat(320),"timed_out":false
+    })
+    .to_string();
+    for i in 0..128 {
+        let id = format!("call-{i}");
+        req.history
+            .push(json!({"type":"reasoning","encrypted_content":"x".repeat(1024)}));
+        req.history
+            .push(call("bash", json!({"command":"echo test"}), &id));
+        req.history.push(output(&id, text.clone()));
+    }
+    measure(&req, 16);
+    let url = format!("data:image/png;base64,{}", "A".repeat(4 * 1024 * 1024));
+    let image = json!([{"type":"input_image","image_url":url}]);
+    eprintln!(
+        "image clone + wrap, median {:?}",
+        median(24, || user(image.clone()))
+    );
+    req.history.push(user(image));
+    measure(&req, 5);
 }
