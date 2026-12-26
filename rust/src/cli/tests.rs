@@ -325,7 +325,12 @@ fn interactive_main_streams_workers_do_not_and_steering_preempts_stale_answer() 
     let dir = tempfile::tempdir().unwrap();
     let (mut agent, mut ui, script) = setup(
         &dir,
-        vec![answer("stale"), answer("final"), answer("worker")],
+        vec![
+            answer("stale"),
+            answer("final"),
+            answer("worker"),
+            answer("plain"),
+        ],
     );
     ui.interactive = true;
     ui.live
@@ -344,10 +349,13 @@ fn interactive_main_streams_workers_do_not_and_steering_preempts_stale_answer() 
         .explicit(Mode::Agent, "worker task", None, &mut ui)
         .unwrap();
     ui.live.finish().unwrap();
+    interactive_task("/stream off", &mut agent, &mut ui).unwrap();
+    assert_eq!(agent.ask("next", &mut ui).unwrap(), "plain");
+    ui.live.finish().unwrap();
     let calls = script.requests.lock().unwrap();
     assert_eq!(
         calls.iter().map(|req| req.stream).collect::<Vec<_>>(),
-        [true, true, false]
+        [true, true, false, false]
     );
 }
 
@@ -422,4 +430,77 @@ fn tools_never_clip_manual_or_piped_commands() {
     assert!(manual.ends_with("\n  │ last") && manual.contains(r"echo \x1b[2J"));
     let brief = command_line("Bash", &command, false, true);
     assert!(brief.ends_with(" chars)") && !brief.contains("last"));
+}
+
+#[test]
+fn chat_settings_change_next_request_and_save_only_on_demand() {
+    use koji_code::Effort;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, mut ui, script) = setup(
+        &dir,
+        vec![
+            answer("first"),
+            answer("second"),
+            answer("worker"),
+            answer("third"),
+        ],
+    );
+    agent.config.chat = Some(settings::load(&ui.session).unwrap());
+    let mut lines = [
+        "hi",
+        "/model test-model",
+        "/effort high",
+        "/verbosity medium",
+        "/stream off",
+        "/timeout 250",
+        "/max-tokens 4096",
+        "/service-tier priority",
+        "/settings save",
+        "/effort bogus",
+        "/timeout 0",
+        "/max-tokens 1",
+        "/model bad id",
+        "next",
+        "/agent --tier tiny inspect",
+        "/settings reset",
+        "/settings",
+        "bye",
+        "/exit",
+    ]
+    .into_iter();
+    converse(&mut agent, &mut ui, None, false, || {
+        Ok(lines.next().map(String::from))
+    })
+    .unwrap();
+    let requests = script.requests.lock().unwrap();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests[0].effort, Some(Effort::Medium));
+    let req = &requests[1];
+    assert_eq!(req.deadline, Some(Duration::from_secs(250)));
+    assert_eq!(req.history.len(), 3);
+    let body: Value =
+        serde_json::from_slice(&Responses::new(ui.key.clone()).body(req.clone()).unwrap()).unwrap();
+    assert_eq!(body["model"], "test-model");
+    assert_eq!(body["reasoning"]["effort"], "high");
+    assert_eq!(body["text"]["verbosity"], "medium");
+    assert_eq!(body["max_output_tokens"], 4096);
+    assert_eq!(body["service_tier"], "priority");
+    assert_eq!(requests[2].effort, Some(Effort::Low));
+    assert!(
+        requests[2].max_output_tokens.is_none()
+            && requests[2].service_tier.is_none()
+            && requests[2].deadline.is_none()
+    );
+    assert_eq!(requests[3].effort, Some(Effort::Medium));
+    assert!(
+        ui.live
+            .surface
+            .settings
+            .as_ref()
+            .unwrap()
+            .contains("effort:medium")
+    );
+    let saved = settings::load(&ui.session).unwrap();
+    assert!(!saved.stream);
+    assert_eq!(saved.effort, Some(Effort::High));
 }

@@ -252,7 +252,9 @@ impl Editor {
                         input = Input::Line(line);
                         break;
                     }
-                    if line.trim().is_empty() {
+                    if super::settings::is_command(super::input_text(&line)) {
+                        self.notice = Some("Change settings at the idle prompt.".into());
+                    } else if line.trim().is_empty() {
                         self.images.clear();
                     } else {
                         self.queue.messages.push(self.images.submit(line));

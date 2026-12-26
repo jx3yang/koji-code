@@ -112,6 +112,7 @@ fn layout(editor: &Editor, w: usize, h: usize, live: bool, color: bool) -> Layou
 #[derive(Default)]
 pub struct Surface {
     pub editor: Editor,
+    pub settings: Option<String>,
     keyboard: Option<Keyboard>,
     frame: Frame,
     preview: String,
@@ -246,24 +247,29 @@ impl Surface {
         let h = dims.1.max(1);
         let working = self.progress.is_some();
         let show_draft = !working || cfg!(unix);
-        let status = self.editor.notice.clone().or_else(|| {
-            self.progress.as_ref().map(|(label, t)| {
-                let elapsed = t.elapsed();
-                let icon = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-                    .chars()
-                    .nth((elapsed.as_millis() / 100 % 10) as usize)
-                    .unwrap();
-                let state = if self.editor.queue.pause {
-                    "Pausing · ".into()
-                } else if !self.editor.queue.messages.is_empty() {
-                    format!("{} queued · ", self.editor.queue.messages.len())
-                } else {
-                    String::new()
-                };
-                let hint = if show_draft { "" } else { " · Ctrl-C stops" };
-                format!("{state}{icon} {label} · {}s{hint}", elapsed.as_secs())
+        let status = self
+            .editor
+            .notice
+            .clone()
+            .or_else(|| {
+                self.progress.as_ref().map(|(label, t)| {
+                    let elapsed = t.elapsed();
+                    let icon = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+                        .chars()
+                        .nth((elapsed.as_millis() / 100 % 10) as usize)
+                        .unwrap();
+                    let state = if self.editor.queue.pause {
+                        "Pausing · ".into()
+                    } else if !self.editor.queue.messages.is_empty() {
+                        format!("{} queued · ", self.editor.queue.messages.len())
+                    } else {
+                        String::new()
+                    };
+                    let hint = if show_draft { "" } else { " · Ctrl-C stops" };
+                    format!("{state}{icon} {label} · {}s{hint}", elapsed.as_secs())
+                })
             })
-        });
+            .or_else(|| self.settings.clone());
         if self.cached.as_ref().is_none_or(|(size, _)| *size != dims) {
             let height = h.saturating_sub(usize::from(status.is_some())).max(1);
             let draft = if show_draft {
@@ -291,7 +297,7 @@ impl Surface {
                 }
             }
             lines.push(paint(&fit(&status, w), "36", color));
-            if show_draft && lines.len() + draft.rows.len() < h {
+            if working && show_draft && lines.len() + draft.rows.len() < h {
                 lines.push(String::new());
             }
         }
@@ -355,6 +361,20 @@ impl Drop for Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn idle_settings_yield_to_progress_and_return() {
+        let mut s = Surface {
+            settings: Some("model | effort:medium".into()),
+            ..Default::default()
+        };
+        assert!(s.compose((80, 8), false).contains("effort:medium"));
+        s.progress = Some(("Thinking".into(), Instant::now()));
+        assert!(s.compose((80, 8), false).contains("Thinking"));
+        s.frame.erase();
+        s.clear();
+        assert!(s.compose((80, 8), false).contains("effort:medium"));
+        s.frame.erase();
+    }
     #[test]
     fn wrapped_cursor_preview_and_resize() {
         let mut s = Surface::default();

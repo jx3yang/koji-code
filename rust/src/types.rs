@@ -46,6 +46,8 @@ macro_rules! labels {
 labels!(Status { Working => "working", Proposed => "proposed", Executing => "executing", Paused => "paused", Complete => "complete" });
 labels!(Tier { Tiny => "tiny", Small => "small", Medium => "medium", Large => "large" });
 labels!(Mode { Agent => "agent", Zerg => "zerg", Cook => "cook" });
+labels!(Verbosity { Low => "low", Medium => "medium", High => "high" });
+labels!(ServiceTier { Auto => "auto", Default => "default", Flex => "flex", Priority => "priority" });
 labels!(Effort {
     None => "none", Minimal => "minimal", Low => "low", Medium => "medium",
     High => "high", XHigh => "xhigh"
@@ -53,6 +55,10 @@ labels!(Effort {
 
 #[derive(Clone, Debug, Default)]
 pub struct RequestSpec {
+    pub verbosity: Option<Verbosity>,
+    pub max_output_tokens: Option<u32>,
+    pub service_tier: Option<ServiceTier>,
+    pub deadline: Option<std::time::Duration>,
     pub instructions: String,
     pub history: History,
     pub tools: Vec<Value>,

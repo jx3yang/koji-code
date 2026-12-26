@@ -40,8 +40,14 @@ impl Responses {
     pub fn body(&self, req: RequestSpec) -> Result<Vec<u8>> {
         let mut data = json!({
             "model":req.model.filter(|s| !s.is_empty()).as_ref().unwrap_or(&self.model),
-            "text":{"verbosity":"low"}
+            "text":{"verbosity":req.verbosity.unwrap_or(crate::Verbosity::Low)}
         });
+        if let Some(tokens) = req.max_output_tokens {
+            data["max_output_tokens"] = tokens.into();
+        }
+        if let Some(tier) = req.service_tier {
+            data["service_tier"] = tier.as_str().into();
+        }
         if let Some(effort) = req.effort {
             data["reasoning"] = json!({"effort":effort});
         }
@@ -69,7 +75,8 @@ impl Responses {
         cancel: Cancellation,
         preview: Preview,
     ) -> Result<Response> {
-        self.exchange(req, &cancel, preview, REQUEST_DEADLINE, connect())
+        let deadline = req.deadline.unwrap_or(REQUEST_DEADLINE);
+        self.exchange(req, &cancel, preview, deadline, connect())
             .await
     }
 

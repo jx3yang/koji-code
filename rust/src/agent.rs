@@ -45,8 +45,35 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Optional native chat preferences. Explicit worker routes and bridge requests stay independent.
+#[derive(Debug, Clone, serde::Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChatSettings {
+    pub model: String,
+    pub effort: Option<crate::Effort>,
+    pub verbosity: crate::Verbosity,
+    pub stream: bool,
+    pub max_output_tokens: Option<u32>,
+    pub service_tier: Option<crate::ServiceTier>,
+    pub timeout: u32,
+}
+impl Default for ChatSettings {
+    fn default() -> Self {
+        Self {
+            model: crate::api::DEFAULT_MODEL.into(),
+            effort: Some(crate::Effort::Medium),
+            verbosity: crate::Verbosity::Low,
+            stream: true,
+            max_output_tokens: None,
+            service_tier: None,
+            timeout: REQUEST_DEADLINE.as_secs() as u32,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
+    pub chat: Option<ChatSettings>,
     pub auto: bool,
     pub max_turns: Option<usize>,
     pub deadline: Duration,
@@ -55,6 +82,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             auto: true,
+            chat: None,
             max_turns: None,
             deadline: REQUEST_DEADLINE,
         }
@@ -426,6 +454,10 @@ impl Agent {
         let _guard = cancel.clone().drop_guard();
         let (tx, rx) = mpsc::channel();
         let mut responses: Vec<_> = (0..jobs.len()).map(|_| None).collect();
+        let chat = self.config.chat.as_ref().filter(|_| jobs[0].tier.is_none());
+        let deadline = chat.map_or(self.config.deadline, |s| {
+            Duration::from_secs(s.timeout.into())
+        });
         for (index, job) in jobs.iter().enumerate() {
             let (instructions, tools) = request_config(job.key.is_none() && self.config.auto);
             let mut spec = RequestSpec {
@@ -439,6 +471,13 @@ impl Agent {
                 let (model, effort) = tier.route();
                 spec.model = model.map(str::to_owned);
                 spec.effort = Some(effort);
+            } else if let Some(s) = &self.config.chat {
+                spec.model = Some(s.model.clone());
+                spec.effort = s.effort;
+                spec.max_output_tokens = s.max_output_tokens;
+                spec.service_tier = s.service_tier;
+                spec.verbosity = Some(s.verbosity);
+                spec.deadline = Some(deadline);
             }
             let preview: Preview = if stream {
                 let sender = tx.clone();
@@ -468,11 +507,11 @@ impl Agent {
         let mut pending = jobs.len();
         let mut failure = None;
         while pending > 0 {
-            let wait = self.config.deadline.saturating_sub(start.elapsed());
+            let wait = deadline.saturating_sub(start.elapsed());
             if wait.is_zero() {
                 failure = Some(format!(
                     "Model request exceeded {}s.",
-                    self.config.deadline.as_secs_f64()
+                    deadline.as_secs_f64()
                 ));
                 break;
             }
@@ -538,7 +577,9 @@ impl Agent {
             step += 1;
             let count = pending.len();
             io.thinking(step, count, self.remaining);
-            let stream = pending[0].key.is_none() && io.streaming();
+            let stream = pending[0].key.is_none()
+                && io.streaming()
+                && self.config.chat.as_ref().is_none_or(|s| s.stream);
             let batch = self.batch(&pending, stream, io);
             if stream {
                 io.end_preview();

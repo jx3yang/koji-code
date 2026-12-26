@@ -66,6 +66,7 @@ fn python_parity() {
                 model: route.and_then(|(model, _)| model.map(String::from)),
                 effort: route.map(|(_, effort)| effort),
                 stream: auto,
+                ..Default::default()
             })
             .unwrap();
         let expected = reference["requests"]

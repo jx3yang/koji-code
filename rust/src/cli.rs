@@ -6,6 +6,7 @@ mod demo;
 mod editor;
 mod images;
 mod markdown;
+mod settings;
 mod terminal;
 
 use koji_code::{
@@ -55,6 +56,14 @@ const COMMANDS: &str = "/agent [--tier tiny|small|medium|large] TASK   Run a fre
 /paste        Multiline input; finish with /end on its own line
 /session      Show current session ID
 /usage        Show token totals
+/settings [save|reset]   Inspect, save for this workspace, or reset current chat
+/model ID                Set main chat model
+/effort default|none|minimal|low|medium|high|xhigh
+/verbosity low|medium|high
+/stream on|off
+/max-tokens N|default    Output token cap (minimum 16)
+/service-tier auto|default|flex|priority|unset
+/timeout SECONDS         Request deadline (1–86400)
 /clear        Remove conversation and checkpoint
 /help         Show this list
 /exit         Leave the session";
@@ -351,6 +360,12 @@ fn start(opts: Options) -> Result<u8> {
         commands: vec![],
         summarized: 0,
     };
+    let chat = settings::load(&ui.session).unwrap_or_else(|e| {
+        eprintln!("Could not load chat settings: {e} Using defaults.");
+        Default::default()
+    });
+    let model = chat.model.clone();
+    settings::apply(agent.config.chat.insert(chat), &mut ui);
     ui.show_id();
     let actions = if opts.no_auto {
         "Bash"
@@ -368,9 +383,9 @@ fn start(opts: Options) -> Result<u8> {
         let color = env::var_os("NO_COLOR").is_none();
         let title = markdown::paint("◆ koji-code", "1;36", color);
         let policy = markdown::paint(&policy, "33", color);
-        eprintln!("\n{title}  {DEFAULT_MODEL}\n  {folder}\n  {policy} · requests: {limit}");
+        eprintln!("\n{title}  {model}\n  {folder}\n  {policy} · requests: {limit}");
     } else {
-        eprintln!("{DEFAULT_MODEL} · {policy} · {folder} · requests: {limit}");
+        eprintln!("{model} · {policy} · {folder} · requests: {limit}");
     }
     if ui.interactive {
         ui.live.surface.editor.restore(&agent.state.history);
@@ -623,6 +638,12 @@ fn split_word(text: &str) -> (&str, &str) {
 }
 
 fn interactive_task(line: &str, agent: &mut Agent, ui: &mut Console) -> Result<Option<Task>> {
+    if settings::is_command(line) {
+        if let Err(e) = settings::command(line, agent, ui) {
+            eprintln!("{e}");
+        }
+        return Ok(None);
+    }
     match line {
         "" => (),
         "/session" => ui.show_id(),

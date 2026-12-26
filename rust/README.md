@@ -17,6 +17,22 @@ On Linux the binary is `./target/release/koji-code`. Use its absolute path when 
 
 **Bash is not sandboxed.** By default model calls and Bash commands are approved automatically. Use `--ask` to review proposals. Windows requires fresh F8 confirmation. Like the reference, Windows has idle editing but no live steering during a request. Use `--help` and `/help` for commands. See the [reference guide](../README.md) for tool roles and session behavior.
 
+## Main chat settings
+
+The native CLI sends **medium** reasoning effort and low text verbosity by default. The idle status bar shows the current preferences; progress and notices temporarily replace it. Use these commands at the idle prompt. They apply to the next main chat request without clearing history, not to delegated workers, the bridge or Python.
+
+| Command | Values |
+| --- | --- |
+| `/model ID` | Model ID, e.g. `gpt-6.3-astra` |
+| `/effort LEVEL` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `default` to omit effort |
+| `/verbosity LEVEL` | `low`, `medium`, `high` |
+| `/stream STATE` | `on` or `off` (interactive terminal only) |
+| `/max-tokens N` | Output cap ≥16, including reasoning tokens; `default` removes it |
+| `/service-tier TIER` | `auto`, `default`, `flex`, `priority`, or `unset` to omit the field |
+| `/timeout SECONDS` | 1–86400, default 180 |
+
+`/settings` prints all preferences. `/settings save` writes workspace defaults alongside private sessions for future native chat, run and resume invocations. `/settings reset` restores built-in defaults in memory; save again to persist the reset. Model support varies; the API validates combinations. Model and service tier changes can affect cost.
+
 ## Compatibility and rollback
 
 - The native client uses the same developer message, cacheable prefix, low verbosity, tool schemas, tier routing and client-side replay as Python. `doctor` measures Rust's compact JSON rather than Python's spaced encoding; a smaller byte count does not imply fewer billed tokens.
