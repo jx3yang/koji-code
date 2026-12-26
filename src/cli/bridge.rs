@@ -2,9 +2,7 @@
 //! threads get the model settings and sandbox notice, never the approval reader.
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use koji_code::{
-    Effort, Preview, Report, RequestSpec, Response, Runner, Transport, session::valid_id,
-};
+use koji_code::{Preview, Report, RequestSpec, Response, Runner, Transport, session::valid_id};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{cell::RefCell, ffi::OsStr, io::BufRead, path::Path, rc::Rc};
@@ -285,7 +283,6 @@ struct Client {
     api: Arc<dyn Transport>,
     notice: String,
     model: String,
-    effort: Option<Effort>,
 }
 
 impl Transport for Client {
@@ -297,7 +294,6 @@ impl Transport for Client {
     ) -> Result<Response> {
         req.instructions.push_str(&self.notice);
         req.model.get_or_insert_with(|| self.model.clone());
-        req.effort = req.effort.or(self.effort);
         self.api.create(req, cancel, preview)
     }
 }
@@ -308,9 +304,45 @@ struct Conversation<'a> {
     key: &'a Secret,
     model: &'a str,
     pending: Option<String>,
+    events: bool,
+    draft: String,
+    last: Option<Instant>,
 }
 
 impl AgentIo for Conversation<'_> {
+    fn streaming(&self) -> bool {
+        self.events
+    }
+    fn preview(&mut self, delta: &str) {
+        self.draft.push_str(delta);
+        if self.draft.len() > 800 {
+            self.draft
+                .drain(..self.draft.ceil_char_boundary(self.draft.len() - 800));
+        }
+        if self
+            .last
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(400))
+        {
+            let _ = self.pipe.send(json!({"type":"preview","text":self.draft}));
+            self.last = Some(Instant::now());
+        }
+    }
+    fn end_preview(&mut self) {
+        self.draft.clear();
+        self.last = None;
+    }
+    fn request_finished(&mut self, elapsed: Duration, input: u64, saved: usize) {
+        if self.events {
+            let _=self.pipe.send(json!({"type":"timing","kind":"api","ms":elapsed.as_millis(),"input_tokens":input,"saved_bytes":saved}));
+        }
+    }
+    fn command_finished(&mut self, _: &str, _: &ToolResult, elapsed: Duration) {
+        if self.events {
+            let _ = self
+                .pipe
+                .send(json!({"type":"timing","kind":"shell","ms":elapsed.as_millis()}));
+        }
+    }
     fn checkpoint(&mut self, state: &Checkpoint) -> Result<()> {
         self.session.save(state, self.key)
     }
@@ -339,6 +371,7 @@ fn serve(
     pipe: Rc<dyn Wire>,
     opts: Options,
     path: &OsStr,
+    events: bool,
     setup: impl FnOnce(Selection) -> Turn<(Session, Secret, Arc<dyn Transport>)>,
 ) -> Turn<()> {
     let req = Request::parse(&pipe.line().map_err(|_| "request")?)?;
@@ -376,27 +409,38 @@ fn serve(
             (Box::new(runner), notice)
         }
     };
+    let mut chat = settings::load(&session).unwrap_or_default();
+    if let Some(model) = req.model.filter(|m| !m.is_empty()) {
+        chat.model = model;
+    }
+    if effort.is_some() {
+        chat.effort = effort;
+    }
     let client = Arc::new(Client {
         api,
         notice,
-        model: req
-            .model
-            .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| DEFAULT_MODEL.into()),
-        effort,
+        model: chat.model.clone(),
     });
     let mut agent = Agent::new(client.clone(), runner, state);
     agent.config.auto = !opts.no_auto;
     agent.config.max_turns = opts.max_turns;
+    let mut started = json!({"type":"started", "session":session.id()});
+    if events {
+        started["model"] = json!(chat.model);
+        started["effort"] = json!(chat.effort.map(|e| e.as_str()));
+    }
+    agent.config.chat = Some(chat);
     let mut conversation = Conversation {
         pipe: pipe.as_ref(),
         session: &session,
         key: &key,
         model: &client.model,
         pending: None,
+        events,
+        draft: String::new(),
+        last: None,
     };
-    pipe.send(json!({"type":"started", "session":session.id()}))
-        .map_err(|_| "io")?;
+    pipe.send(started).map_err(|_| "io")?;
     let answer = match mode {
         Some(mode) => agent.explicit(mode, prompt, None, &mut conversation),
         None => agent.ask(prompt, &mut conversation),
@@ -422,6 +466,7 @@ pub(super) fn run(opts: Options) -> u8 {
         pipe.clone(),
         opts,
         &env::var_os("PATH").unwrap_or_default(),
+        env::var("KOJI_NIGHTWIRE_EVENTS").as_deref() == Ok("1"),
         |selection| {
             let key = credentials::load_key().map_err(|_| "auth")?;
             let cwd = env::current_dir().map_err(|_| "session")?;
@@ -444,12 +489,39 @@ fn finish(pipe: &dyn Wire, result: Turn<()>) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use koji_code::session::Workflow;
+    use koji_code::{Effort, session::Workflow};
     use std::{collections::VecDeque, io::Cursor, sync::Mutex};
 
     fn payload() -> Value {
         json!({"prompt":"question", "session":null, "model":null, "effort":null, "images":[],
             "writable":true, "network":true, "windows_access":false, "full_host":true, "sandbox":null})
+    }
+
+    #[test]
+    fn negotiated_chat_defaults_streaming_and_timings() {
+        let root = tempfile::tempdir().unwrap();
+        let api = Arc::new(Fake::default());
+        api.reply(vec![message("final")]);
+        let events = api.exchange_with(root.path(), &payload(), "", true);
+        assert_eq!(events[0]["effort"], "medium");
+        assert_eq!(events[1], json!({"type":"preview","text":"draft"}));
+        assert_eq!(events[2]["kind"], "api");
+        assert!(events[2]["ms"].is_u64());
+        assert_eq!(events[3]["answer"], "final");
+        let session = Session::open_in(root.path(), root.path(), Selection::New).unwrap();
+        koji_code::storage::write_private(
+            &session.path().with_file_name("chat-settings.json"),
+            r#"{"model":"workspace-model","effort":"low","stream":false}"#,
+        )
+        .unwrap();
+        api.reply(vec![message("done")]);
+        let mut req = payload();
+        req["effort"] = json!("high");
+        let events = api.exchange_with(root.path(), &req, "", true);
+        assert_eq!(events[0]["model"], "workspace-model");
+        assert_eq!(events[0]["effort"], "high");
+        assert!(!api.requests.lock().unwrap()[1].stream);
+        assert!(!events.iter().any(|e| e["type"] == "preview"));
     }
 
     #[test]
@@ -507,7 +579,10 @@ mod tests {
     }
     impl Transport for Fake {
         fn create(&self, req: RequestSpec, _: Cancellation, preview: Preview) -> Result<Response> {
-            assert!(!req.stream && preview.is_none());
+            assert_eq!(req.stream, preview.is_some());
+            if let Some(send) = preview {
+                send("draft");
+            }
             self.requests.lock().unwrap().push(req);
             let output = self
                 .replies
@@ -526,6 +601,15 @@ mod tests {
             self.replies.lock().unwrap().push_back(output);
         }
         fn exchange(self: &Arc<Self>, dir: &Path, req: &Value, replies: &str) -> Vec<Value> {
+            self.exchange_with(dir, req, replies, false)
+        }
+        fn exchange_with(
+            self: &Arc<Self>,
+            dir: &Path,
+            req: &Value,
+            replies: &str,
+            enhanced: bool,
+        ) -> Vec<Value> {
             let pipe = Rc::new(Pipe {
                 input: RefCell::new(Cursor::new(format!("{req}\r\n{replies}"))),
                 output: RefCell::new(Vec::new()),
@@ -534,6 +618,7 @@ mod tests {
                 pipe.clone(),
                 Options::default(),
                 dir.as_os_str(),
+                enhanced,
                 |selection| {
                     let session = Session::open_in(dir, dir, selection).map_err(|_| "session")?;
                     Ok((session, key(), self.clone()))

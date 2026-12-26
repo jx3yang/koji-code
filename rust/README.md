@@ -13,3 +13,5 @@ The native CLI retains v1 checkpoints, workspace hashes, session IDs and credent
 ## Python fallback
 
 The final Python reference is tagged `python-reference` (`01b0d01`). Use `git worktree add --detach ../koji-python python-reference` to inspect it or run its Python 3.11+ CLI without changing this checkout. Back up important sessions first. Run the old launcher by absolute path from the original workspace to retain the workspace hash. The reference does not implement Rust chat settings. It is not required to build, install or run Koji.
+
+Set `KOJI_NIGHTWIRE_EVENTS=1` on the bridge child to include model and effort on `started`, receive rolling `preview` text when workspace streaming is enabled, and receive `timing` events for completed API and shell calls. Durations use milliseconds. API events also carry input tokens and bytes removed from replay. Only `result` delivers the final answer. Older clients can omit the variable.

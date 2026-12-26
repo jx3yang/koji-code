@@ -45,7 +45,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Optional native chat preferences. Explicit worker routes and bridge requests stay independent.
+/// Native chat preferences shared with the bridge. Worker tiers stay independent.
 #[derive(Debug, Clone, serde::Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChatSettings {
@@ -139,6 +139,7 @@ pub trait AgentIo {
     fn info(&mut self, _text: &str) {}
     fn thinking(&mut self, _step: usize, _active: usize, _remaining: Option<usize>) {}
     fn command_finished(&mut self, _command: &str, _result: &ToolResult, _elapsed: Duration) {}
+    fn request_finished(&mut self, _elapsed: Duration, _input_tokens: u64, _saved_bytes: usize) {}
     /// Opt in to SSE for main chat only. Clear speculative text in `end_preview`.
     fn streaming(&self) -> bool {
         false
@@ -442,9 +443,49 @@ pub(crate) fn prompt_text(content: &Content) -> String {
         .join("\n")
 }
 
+// Only compact the outgoing snapshot. Preserve call/result pairs, all user
+// messages and at least the eight newest results, even for a single long turn.
+fn replay(history: &History) -> (History, usize) {
+    let mut recent = 0;
+    let mut bytes = 0;
+    let mut saved = 0;
+    let mut items = Vec::with_capacity(history.len());
+    for item in history.iter().rev() {
+        if item["type"] == "function_call_output"
+            && let Some(raw) = item["output"].as_str()
+        {
+            recent += 1;
+            bytes += raw.len();
+            if recent > 8
+                && bytes > 128 * 1024
+                && raw.len() > 1024
+                && let Ok(mut result) = serde_json::from_str::<Value>(raw)
+                && result["exit_code"].is_i64()
+                && let Some(text) = result["output"].as_str()
+                && text.len() > 1024
+            {
+                let head = &text[..text.floor_char_boundary(384)];
+                let tail = &text[text.ceil_char_boundary(text.len() - 384)..];
+                result["output"] = format!("{head}\n[older output compacted]\n{tail}").into();
+                let short = result.to_string();
+                if short.len() < raw.len() {
+                    saved += raw.len() - short.len();
+                    let mut entry = item.clone();
+                    entry["output"] = short.into();
+                    items.push(entry);
+                    continue;
+                }
+            }
+        }
+        items.push(item.clone());
+    }
+    items.reverse();
+    (items, saved)
+}
+
 enum Event {
     Text(String),
-    Done(usize, Result<Response>),
+    Done(usize, Result<Response>, Duration, usize),
 }
 
 impl Agent {
@@ -468,11 +509,12 @@ impl Agent {
         });
         for (index, job) in jobs.iter().enumerate() {
             let (instructions, tools) = request_config(job.key.is_none() && self.config.auto);
+            let (history, saved) = replay(self.history(job.key.as_deref()));
             let mut spec = RequestSpec {
                 instructions,
                 tools,
                 stream,
-                history: self.history(job.key.as_deref()).clone(),
+                history,
                 ..Default::default()
             };
             if let Some(tier) = job.tier {
@@ -503,8 +545,9 @@ impl Agent {
                     if token.is_cancelled() {
                         return;
                     }
+                    let started = Instant::now();
                     let response = transport.create(spec, token, preview);
-                    let _ = sender.send(Event::Done(index, response));
+                    let _ = sender.send(Event::Done(index, response, started.elapsed(), saved));
                 })
                 .map_err(Error::Io)?;
         }
@@ -535,7 +578,12 @@ impl Agent {
             for event in event.into_iter().chain(rx.try_iter().take(64)) {
                 match event {
                     Event::Text(text) => io.preview(&text),
-                    Event::Done(index, response) => {
+                    Event::Done(index, response, elapsed, saved) => {
+                        io.request_finished(
+                            elapsed,
+                            response.as_ref().map_or(0, |r| r.usage.input_tokens),
+                            saved,
+                        );
                         match &response {
                             Ok(r) => self.state.usage += r.usage,
                             Err(e @ (Error::ConnectionLost(_) | Error::Interrupted)) => {

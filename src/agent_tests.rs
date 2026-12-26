@@ -9,6 +9,30 @@ use std::{
     },
 };
 
+#[test]
+fn compact_replay_preserves_checkpoints_recent_results_and_ids() {
+    let mut history = vec![user("retain instructions".into())];
+    history.push(output(
+        "worker",
+        json!({"mode":"agent","output":"evidence".repeat(2048)}).to_string(),
+    ));
+    for i in 0..40 {
+        history.push(output(
+            &i.to_string(),
+            json!({"output":"🌏".repeat(4096),"exit_code":1}).to_string(),
+        ));
+    }
+    let (snapshot, saved) = replay(&history);
+    assert!(saved > 450_000);
+    assert_eq!(snapshot[..2], history[..2]);
+    assert_eq!(snapshot[34..], history[34..]);
+    assert_eq!(snapshot[2]["call_id"], "0");
+    let compact: Value = serde_json::from_str(snapshot[2]["output"].as_str().unwrap()).unwrap();
+    assert_eq!(compact["exit_code"], 1);
+    assert!(compact["output"].as_str().unwrap().contains("compacted"));
+    assert!(history[2]["output"].as_str().unwrap().len() > 16_384);
+}
+
 fn response(items: Vec<Value>) -> Response {
     Response {
         output: items,

@@ -155,7 +155,7 @@ To bypass planning, use `./koji-code agent --tier tiny "Locate the CLI entry poi
 
 ## Main chat settings
 
-The native CLI sends **medium** reasoning effort and low text verbosity by default. The idle status bar shows the current preferences; progress and notices temporarily replace it. Use these commands at the idle prompt. They apply to the next main chat request without clearing history, not to delegated workers or the bridge.
+The native CLI sends **medium** reasoning effort and low text verbosity by default. The idle status bar shows the current preferences; progress and notices temporarily replace it. Use these commands at the idle prompt. They apply to the next main chat request without clearing history, including Nightwire turns in the same workspace. Explicit bridge model and effort selections take precedence. Delegated worker tiers retain their own settings.
 
 | Command | Values |
 | --- | --- |
