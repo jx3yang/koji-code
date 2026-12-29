@@ -44,7 +44,7 @@ cargo build --release --locked
 
 Paste your OpenAI **API** key at the hidden prompt. The CLI stores it in a plaintext file at `~/.config/koji-code/api_key` with permissions 0600 inside a 0700 directory. Running `auth` again replaces it. An exported `OPENAI_API_KEY` takes precedence. Keep credentials out of the checkout, chat, and command arguments. The CLI does not load .env files.
 
-`auth` and `doctor` are offline. The doctor checks local setup without validating the key with OpenAI. Real tasks use the [Responses API](https://developers.openai.com/api/docs/quickstart) and consume the API project's credits or paid balance. Model access is required. Koji does not use your signed-in Codex quota.
+`auth` and `doctor` are offline. The doctor checks local setup without validating the key with OpenAI. By default tasks use the [Responses API](https://developers.openai.com/api/docs/quickstart) and consume the API project's credits or paid balance. Model access is required. Koji does not use your signed-in Codex quota.
 
 To use any checkout as your workspace, start the executable from that directory.
 
@@ -52,6 +52,18 @@ To use any checkout as your workspace, start the executable from that directory.
 cd ~/Projects/llama.cpp
 ~/Projects/koji-code/koji-code
 ```
+
+### Local Qwen4 with Basalt
+
+Start Basalt with the model alias `qwen4`, host `127.0.0.1` and port `18212`. Wait for weights to load. From your project folder, run the Windows launcher with the local flag.
+
+```powershell
+C:\Projects\koji-code\koji-code.cmd --basalt
+C:\Projects\koji-code\koji-code.cmd --basalt sessions
+C:\Projects\koji-code\koji-code.cmd --basalt resume
+```
+
+Use your checkout path. On Linux use `./koji-code --basalt`. Local chat and workers use the same Qwen4 model. Chat settings and sessions are separate from OpenAI. Always pass `--basalt` for local use. The flag needs no API key and has no cloud fallback. Only use a trusted local server because Koji runs commands automatically by default. Add `--ask` to review commands or `--no-auto` for Bash alone. The offline `--basalt doctor` check does not test inference. The Nightwire bridge uses OpenAI only.
 
 ## How Koji works
 

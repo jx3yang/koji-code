@@ -38,6 +38,12 @@ Use `store: false` and replay the required response items, including encrypted r
 
 For a failing test, the agent can run the test once, inspect just the failure lines, and write a short Python script under `$KOJI_TMP` to group repeated failures. It can then propose a focused edit and rerun the relevant test. The model sees the summary and evidence it needs. The temporary analyzer requires no tool registration. Keep a generated helper in the repository only if the task calls for a reusable artifact.
 
+## Local inference
+
+The CLI flag `--basalt` selects a fixed HTTP loopback address (127.0.0.1 port 18212) for Responses. The client opens no TLS connection to OpenAI, loads no API credential, sends no Authorization header and pins worker and chat requests to qwen4. The local session root under `koji-basalt` isolates latest-session selection and settings. The operator must trust the process listening on that port. Local checkpoints do not have an OpenAI key to scan for, so avoid putting secrets in prompts and output.
+
+For acceptance, run offline tests for the HTTP headers, worker model and separate session discovery. With a live Basalt server, ask Koji to read a new random value from a temporary file via Bash. Verify the command, returned value and local resume hint. A scripted engine can verify the protocol independently of GPU availability.
+
 ## Trust boundary
 
 The runner starts in the workspace with a restricted environment. It inherits `PATH`, `HOME`, `LANG`, `LC_ALL`, `USER` and `GODEBUG` when set, and supplies `KOJI_TMP`. It sets no Go runtime defaults. **Bash runs with the operator's filesystem and network access.** Approval covers everything the command invokes, including generated scripts. Inspect a script before approving execution. A command can read accessible credentials from disk even when the runner omits their environment variables. Use an isolated account or container for untrusted work.

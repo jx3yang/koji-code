@@ -213,3 +213,31 @@ fn bridge_rejects_invalid_session_before_auth_or_execution() {
     );
     assert_eq!(root.path().read_dir().unwrap().count(), 0);
 }
+
+#[test]
+fn basalt_offline_and_separate() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (out, _) = cli(root, &["--basalt", "doctor"], "", "invalid key", 0);
+    assert!(out.contains("127.0.0.1:18212") && out.contains("qwen4"));
+    let saved = Session::open_in(&root.join("koji-basalt"), root, Selection::New).unwrap();
+    let state = Checkpoint {
+        status: Status::Complete,
+        ..Default::default()
+    };
+    saved.save_checked(&state, None).unwrap();
+    let (listing, _) = cli(root, &["--basalt", "sessions"], "", "invalid key", 0);
+    assert!(listing.contains(saved.id()));
+    let (_, log) = cli(
+        root,
+        &["--basalt", "resume"],
+        "/settings\n/exit\n",
+        "invalid key",
+        0,
+    );
+    assert!(
+        log.contains("Local Basalt") && log.contains(&format!("--basalt resume {}", saved.id()))
+    );
+    let (out, _) = cli(root, &["sessions"], "", FAKE, 0);
+    assert!(out.is_empty());
+}

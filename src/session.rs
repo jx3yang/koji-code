@@ -208,8 +208,14 @@ impl Session {
     pub fn folder(cwd: &Path) -> Result<PathBuf> {
         folder(&state_home()?, &storage::resolve(cwd)?)
     }
+    pub fn basalt_root() -> Result<PathBuf> {
+        Ok(state_home()?.join("koji-basalt"))
+    }
     pub fn saved(cwd: &Path) -> Result<Vec<SessionEntry>> {
-        Ok(discover(&Self::folder(cwd)?, false)?
+        Self::saved_in(&state_home()?, cwd)
+    }
+    pub fn saved_in(root: &Path, cwd: &Path) -> Result<Vec<SessionEntry>> {
+        Ok(discover(&folder(root, &storage::resolve(cwd)?)?, false)?
             .into_iter()
             .map(|(entry, _)| entry)
             .collect())
@@ -266,6 +272,9 @@ impl Session {
         Ok(())
     }
     pub fn save(&self, state: &Checkpoint, key: &Secret) -> Result<()> {
+        self.save_checked(state, Some(key))
+    }
+    pub fn save_checked(&self, state: &Checkpoint, key: Option<&Secret>) -> Result<()> {
         #[derive(Serialize)]
         struct Record<'a> {
             version: u8,
@@ -279,7 +288,7 @@ impl Session {
             state,
         })
         .map_err(|_| invalid())?;
-        if key.in_json(&payload) {
+        if key.is_some_and(|key| key.in_json(&payload)) {
             return Err(Error::Storage(
                 "Stopped before saving a session containing the configured API key.".into(),
             ));

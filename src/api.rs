@@ -22,11 +22,12 @@ use tokio_native_tls::{TlsConnector, TlsStream, native_tls};
 
 pub const DEFAULT_MODEL: &str = "gpt-6.3-astra";
 pub const REQUEST_DEADLINE: Duration = Duration::from_secs(180);
+pub const BASALT: &str = "127.0.0.1:18212";
 const HOST: &str = "api.openai.com";
 
 #[derive(Clone)]
 pub struct Responses {
-    key: Secret,
+    key: Option<Secret>,
     pub model: String,
 }
 
@@ -96,18 +97,28 @@ fn string_bytes(value: &Value) -> usize {
 impl Responses {
     pub fn new(key: Secret) -> Self {
         Self {
-            key,
+            key: Some(key),
             model: DEFAULT_MODEL.to_owned(),
+        }
+    }
+
+    pub fn basalt() -> Self {
+        Self {
+            key: None,
+            model: "qwen4".into(),
         }
     }
 
     pub fn body(&self, req: RequestSpec) -> Result<Vec<u8>> {
         let data = Body {
-            model: req
-                .model
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&self.model),
+            model: if self.key.is_none() {
+                "qwen4"
+            } else {
+                req.model
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&self.model)
+            },
             text: Text {
                 verbosity: req.verbosity.unwrap_or(crate::Verbosity::Low),
             },
@@ -131,7 +142,7 @@ impl Responses {
         let encode_error = || Error::Api("Could not encode request.".into());
         serde_json::to_writer(&mut bytes, &data).map_err(|_| encode_error())?;
         let text = std::str::from_utf8(&bytes).map_err(|_| encode_error())?;
-        if self.key.in_json(text) {
+        if self.key.as_ref().is_some_and(|key| key.in_json(text)) {
             return Err(Error::Api(
                 "Request stopped because its content includes the configured API key.".into(),
             ));
@@ -146,6 +157,17 @@ impl Responses {
         preview: Preview,
     ) -> Result<Response> {
         let deadline = req.deadline.unwrap_or(REQUEST_DEADLINE);
+        if self.key.is_none() {
+            return self
+                .exchange(req, &cancel, preview, deadline, async {
+                    TcpStream::connect(BASALT).await.map_err(|_| {
+                        Error::ConnectionLost(format!(
+                            "Cannot reach Basalt on {BASALT}. Start the local server first."
+                        ))
+                    })
+                })
+                .await;
+        }
         self.exchange(req, &cancel, preview, deadline, connect())
             .await
     }
@@ -177,23 +199,33 @@ impl Responses {
             check()?;
             let io = connection.await?;
             let (mut tx, conn) = http1::handshake(TokioIo::new(io)).await.map_err(lost)?;
-            let mut request = Request::post("/v1/responses")
-                .header("Host", HOST)
-                .header("Authorization", format!("Bearer {}", self.key.expose()))
+            let builder = Request::post("/v1/responses");
+            let builder = if let Some(key) = &self.key {
+                builder
+                    .header("Host", HOST)
+                    .header("Authorization", format!("Bearer {}", key.expose()))
+            } else {
+                builder.header("Host", BASALT)
+            };
+            let mut request = builder
                 .header("Content-Type", "application/json")
                 .body(Full::new(Bytes::from(body)))
                 .map_err(lost)?;
-            request
-                .headers_mut()
-                .get_mut("authorization")
-                .expect("header set above")
-                .set_sensitive(true);
+            if let Some(header) = request.headers_mut().get_mut("authorization") {
+                header.set_sensitive(true);
+            }
             // Drive the socket inline. Abandoning the future also drops the connection,
             // including if interrupted mid-handshake or while consuming a live stream.
             let receive = async {
                 check()?;
                 let response = tx.send_request(request).await.map_err(lost)?;
                 if response.status() != StatusCode::OK {
+                    if self.key.is_none() {
+                        return Err(Error::Api(format!(
+                            "Local Basalt returned HTTP {}. Check the server log.",
+                            response.status().as_u16()
+                        )));
+                    }
                     return Err(rejected(response.status()));
                 }
                 let mut body = response.into_body();
@@ -220,7 +252,7 @@ impl Responses {
                 }
                 if streaming {
                     return Err(Error::ConnectionLost(
-                        "OpenAI stream ended before completion.".into(),
+                        "Model server stream ended before completion.".into(),
                     ));
                 }
                 decode_response(&bytes)
@@ -262,11 +294,13 @@ async fn connect() -> Result<TlsStream<TcpStream>> {
 }
 
 fn lost<T>(_: T) -> Error {
-    Error::ConnectionLost("OpenAI connection failed. The request may have been processed.".into())
+    Error::ConnectionLost(
+        "Model server connection failed. The request may have been processed.".into(),
+    )
 }
 fn expired() -> Error {
     Error::ConnectionLost(
-        "OpenAI request deadline exceeded. The request may have been processed.".into(),
+        "Model server request deadline exceeded. The request may have been processed.".into(),
     )
 }
 fn rejected(status: StatusCode) -> Error {
@@ -345,7 +379,7 @@ impl<'de> Deserialize<'de> for Unique {
 pub fn strict_json(data: &[u8]) -> Result<Value> {
     serde_json::from_slice::<Unique>(data)
         .map(|v| v.0)
-        .map_err(|_| Error::Api("OpenAI returned invalid JSON.".into()))
+        .map_err(|_| Error::Api("Model server returned invalid JSON.".into()))
 }
 
 pub fn decode_response(data: &[u8]) -> Result<Response> {
@@ -363,7 +397,9 @@ pub(crate) fn validate(mut data: Value) -> Result<Response> {
         || !data["error"].is_null()
         || !data["incomplete_details"].is_null()
     {
-        return Err(Error::Api("OpenAI did not complete the response.".into()));
+        return Err(Error::Api(
+            "Model server did not complete the response.".into(),
+        ));
     }
     let usage = match data.get("usage") {
         None | Some(Value::Null) => Usage::default(),
@@ -371,24 +407,24 @@ pub(crate) fn validate(mut data: Value) -> Result<Response> {
             let count = |key: &str| {
                 map.get(key)
                     .map_or(Some(0), Value::as_u64)
-                    .ok_or_else(|| Error::Api("OpenAI returned invalid token count.".into()))
+                    .ok_or_else(|| Error::Api("Model server returned invalid token count.".into()))
             };
             Usage {
                 input_tokens: count("input_tokens")?,
                 output_tokens: count("output_tokens")?,
             }
         }
-        _ => return Err(Error::Api("OpenAI returned invalid usage.".into())),
+        _ => return Err(Error::Api("Model server returned invalid usage.".into())),
     };
     let Value::Array(output) = data["output"].take() else {
-        return Err(Error::Api("OpenAI returned invalid output.".into()));
+        return Err(Error::Api("Model server returned invalid output.".into()));
     };
     for item in &output {
         if !item["type"].as_str().is_some_and(valid_type)
             || item.get("status").is_some_and(|s| s != "completed")
         {
             return Err(Error::Api(
-                "OpenAI returned invalid or incomplete output.".into(),
+                "Model server returned invalid or incomplete output.".into(),
             ));
         }
     }

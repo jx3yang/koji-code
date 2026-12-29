@@ -81,7 +81,7 @@ fn setup(dir: &tempfile::TempDir, replies: Vec<Value>) -> (Agent, Console, Arc<S
     let agent = Agent::new(script.clone(), Box::new(shell), Checkpoint::default());
     let ui = Console {
         session,
-        key: Secret::new("fixture-synthetic").unwrap(),
+        key: Some(Secret::new("fixture-synthetic").unwrap()),
         cancel: agent.cancel.clone(),
         compact: false,
         live: composer::Live::default(),
@@ -478,8 +478,12 @@ fn chat_settings_change_next_request_and_save_only_on_demand() {
     let req = &requests[1];
     assert_eq!(req.deadline, Some(Duration::from_secs(250)));
     assert_eq!(req.history.len(), 3);
-    let body: Value =
-        serde_json::from_slice(&Responses::new(ui.key.clone()).body(req.clone()).unwrap()).unwrap();
+    let body: Value = serde_json::from_slice(
+        &Responses::new(ui.key.clone().unwrap())
+            .body(req.clone())
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(body["model"], "test-model");
     assert_eq!(body["reasoning"]["effort"], "high");
     assert_eq!(body["text"]["verbosity"], "medium");

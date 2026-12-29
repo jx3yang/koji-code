@@ -74,6 +74,9 @@ pub fn command(line: &str, agent: &mut Agent, ui: &mut Console) -> Result<()> {
         }
         ("/settings", "reset") => s = ChatSettings::default(),
         (_, "") => (),
+        ("/model", _) if ui.key.is_none() => {
+            return Err(Error::Protocol("Basalt uses qwen4.".into()));
+        }
         ("/model", id) => s.model = id.into(),
         ("/effort", "default") => s.effort = None,
         ("/effort", v) => s.effort = Some(v.parse()?),
@@ -86,6 +89,9 @@ pub fn command(line: &str, agent: &mut Agent, ui: &mut Console) -> Result<()> {
         ("/service-tier", v) => s.service_tier = Some(v.parse()?),
         ("/timeout", v) => s.timeout = v.parse().map_err(|_| invalid())?,
         _ => return Err(invalid()),
+    }
+    if ui.key.is_none() {
+        s.model = "qwen4".into();
     }
     validate(&s)?;
     eprintln!("{}", summary(&s));

@@ -137,15 +137,20 @@ fn malformed_streams_fail_before_completion() {
 }
 
 // An in-memory peer verifies the actual Hyper request; no DNS or real sockets.
-async fn peer(mut channel: DuplexStream, status: u16, data: &str) {
+async fn peer(mut channel: DuplexStream, status: u16, data: &str, local: bool) {
     let mut req = vec![];
     while !req.ends_with(b"\r\n\r\n") {
         req.push(channel.read_u8().await.unwrap());
     }
     let headers = String::from_utf8(req).unwrap().to_ascii_lowercase();
     assert!(headers.starts_with("post /v1/responses http/1.1\r\n"));
-    assert!(headers.contains("host: api.openai.com\r\n"));
-    assert!(headers.contains("authorization: bearer dummy-test-credential\r\n"));
+    if local {
+        assert!(headers.contains("host: 127.0.0.1:18212\r\n"));
+        assert!(!headers.contains("authorization:"));
+    } else {
+        assert!(headers.contains("host: api.openai.com\r\n"));
+        assert!(headers.contains("authorization: bearer dummy-test-credential\r\n"));
+    }
     let n: usize = headers
         .lines()
         .find_map(|s| s.strip_prefix("content-length: "))
@@ -181,7 +186,7 @@ async fn exchange(
             Duration::from_secs(2),
             async { Ok(a) }
         ),
-        peer(b, status, data)
+        peer(b, status, data, false)
     );
     response
 }
@@ -320,4 +325,22 @@ async fn keepalives_do_not_extend_deadline_and_socket_drops() {
     .unwrap();
     assert!(sent > 0);
     assert!(matches!(result,Err(Error::ConnectionLost(ref s)) if s.contains("deadline")));
+}
+
+#[tokio::test]
+async fn basalt_pins_workers_and_omits_auth() {
+    let (a, b) = duplex(32768);
+    let api = Responses::basalt();
+    let mut req = request(false);
+    req.model = Some("worker-override".into());
+    assert_eq!(
+        strict_json(&api.body(req.clone()).unwrap()).unwrap()["model"],
+        "qwen4"
+    );
+    let cancel = Cancellation::default();
+    let (response, _) = tokio::join!(
+        api.exchange(req, &cancel, None, Duration::from_secs(2), async { Ok(a) }),
+        peer(b, 200, r#"{"status":"completed","output":[]}"#, true)
+    );
+    response.unwrap();
 }

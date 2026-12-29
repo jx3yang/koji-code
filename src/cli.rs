@@ -41,6 +41,7 @@ Usage: koji-code [OPTIONS] [COMMAND]
   resume --from-file PATH Start a new chat with trusted handoff notes
   demo [--minerals N]     Second Hatchery: offline Zerg simulation (default 350)
 Options:
+  --basalt                Use local Qwen4 at 127.0.0.1:18212 with separate sessions
   --ask                   Confirm model delegations and Bash commands (default automatic)
   --no-auto               Disable model delegation; explicit modes still work
   --verbose               Show individual commands and exit statuses
@@ -93,6 +94,7 @@ enum Action {
 #[derive(Debug, Default)]
 struct Options {
     action: Action,
+    basalt: bool,
     ask: bool,
     no_auto: bool,
     verbose: bool,
@@ -124,6 +126,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> std::result::Result<Options,
                         ..opts
                     });
                 }
+                "--basalt" if inline.is_none() => opts.basalt = true,
                 "--ask" if inline.is_none() => opts.ask = true,
                 "--no-auto" if inline.is_none() => opts.no_auto = true,
                 "--verbose" if inline.is_none() => opts.verbose = true,
@@ -186,6 +189,9 @@ fn parse(args: impl IntoIterator<Item = String>) -> std::result::Result<Options,
         }
         _ => return Err("Invalid command or arguments."),
     };
+    if opts.basalt && matches!(opts.action, Action::Auth | Action::Bridge) {
+        return Err("--basalt is unavailable for auth and bridge.");
+    }
     Ok(opts)
 }
 
@@ -218,8 +224,15 @@ pub fn main() -> u8 {
     }
 }
 
-fn doctor(auto: bool) -> Result<()> {
-    println!("Model      {DEFAULT_MODEL}");
+fn doctor(auto: bool, basalt: bool) -> Result<()> {
+    println!(
+        "Model      {}",
+        if basalt {
+            "qwen4 (local Basalt)"
+        } else {
+            DEFAULT_MODEL
+        }
+    );
     let path = bash_path()
         .map(|p| display(&p.to_string_lossy()))
         .unwrap_or_else(|| "missing".into());
@@ -237,6 +250,10 @@ fn doctor(auto: bool) -> Result<()> {
             tools.len()
         );
     }
+    if basalt {
+        println!("Local      {} (offline check)", koji_code::api::BASALT);
+        return Ok(());
+    }
     credentials::load_key()?;
     println!("API key    configured locally, access untested");
     Ok(())
@@ -246,13 +263,17 @@ fn execute(opts: Options) -> Result<u8> {
     match opts.action {
         Action::Help => println!("{HELP}"),
         Action::Bridge => return Ok(bridge::run(opts)),
-        Action::Doctor => doctor(!opts.no_auto)?,
+        Action::Doctor => doctor(!opts.no_auto, opts.basalt)?,
         Action::Auth => {
             credentials::save_key()?;
             eprintln!("API key saved.");
         }
         Action::Sessions => {
-            let saved = Session::saved(&env::current_dir()?)?;
+            let saved = if opts.basalt {
+                Session::saved_in(&Session::basalt_root()?, &env::current_dir()?)?
+            } else {
+                Session::saved(&env::current_dir()?)?
+            };
             if saved.is_empty() {
                 eprintln!("No saved sessions in this working directory.");
             }
@@ -298,8 +319,24 @@ fn start(opts: Options) -> Result<u8> {
         }
         _ => None,
     };
-    let key = credentials::load_key()?;
-    let session = Session::open(&cwd, selection)?;
+    let (key, api, session) = if opts.basalt {
+        eprintln!(
+            "Local Basalt at {} (resume with --basalt)",
+            koji_code::api::BASALT
+        );
+        (
+            None,
+            Responses::basalt(),
+            Session::open_in(&Session::basalt_root()?, &cwd, selection)?,
+        )
+    } else {
+        let key = credentials::load_key()?;
+        (
+            Some(key.clone()),
+            Responses::new(key),
+            Session::open(&cwd, selection)?,
+        )
+    };
     let mut state = if restoring {
         let restored = session.restore()?;
         eprintln!(
@@ -323,11 +360,7 @@ fn start(opts: Options) -> Result<u8> {
     let interrupts = terminal::interrupts()?;
     let cancel = interrupts.token.clone();
     let shell = Shell::temporary(&cwd)?.with_cancellation(cancel.clone());
-    let mut agent = Agent::new(
-        Arc::new(Responses::new(key.clone())),
-        Box::new(shell),
-        state,
-    );
+    let mut agent = Agent::new(Arc::new(api), Box::new(shell), state);
     agent.config.max_turns = opts.max_turns;
     agent.config.auto = !opts.no_auto;
     agent.cancel = cancel.clone();
@@ -360,10 +393,13 @@ fn start(opts: Options) -> Result<u8> {
         commands: vec![],
         summarized: 0,
     };
-    let chat = settings::load(&ui.session).unwrap_or_else(|e| {
+    let mut chat = settings::load(&ui.session).unwrap_or_else(|e| {
         eprintln!("Could not load chat settings: {e} Using defaults.");
         Default::default()
     });
+    if opts.basalt {
+        chat.model = "qwen4".into();
+    }
     let model = chat.model.clone();
     settings::apply(agent.config.chat.insert(chat), &mut ui);
     ui.show_id();
@@ -409,7 +445,7 @@ fn start(opts: Options) -> Result<u8> {
         usage.input_tokens, usage.output_tokens
     );
     if ui.session.path().is_file() {
-        eprintln!("Resume: ./koji-code resume {}", ui.session.id());
+        eprintln!("Resume: {}", ui.resume_command());
     }
     match result {
         Err(Error::Interrupted) => Ok(130),
@@ -429,7 +465,7 @@ struct Console {
     tty: bool,
     answers: bool,
     session: Session,
-    key: Secret,
+    key: Option<Secret>,
     cancel: Cancellation,
     compact: bool,
     interactive: bool,
@@ -438,6 +474,11 @@ struct Console {
 }
 
 impl Console {
+    fn resume_command(&self) -> String {
+        let flag = if self.key.is_none() { " --basalt" } else { "" };
+        format!("./koji-code{flag} resume {}", self.session.id())
+    }
+
     fn read(
         &mut self,
         fallback: &mut impl FnMut() -> Result<Option<String>>,
@@ -547,7 +588,7 @@ impl AgentIo for Console {
         }
     }
     fn checkpoint(&mut self, state: &Checkpoint) -> Result<()> {
-        self.session.save(state, &self.key)
+        self.session.save_checked(state, self.key.as_ref())
     }
     fn approve(&mut self, proposal: &Proposal, manual: bool) -> Result<bool> {
         if self.cancel.is_cancelled() {
@@ -569,6 +610,8 @@ impl AgentIo for Console {
         let approved = !manual
             || terminal::confirm(if mode.is_some() {
                 "Delegate using additional API requests?"
+            } else if self.key.is_none() {
+                "Run as your user and send output to local Basalt?"
             } else {
                 "Run as your user and send output to OpenAI?"
             })?;
@@ -790,9 +833,9 @@ fn converse(
         match result {
             Err(e @ (Error::Paused(_) | Error::TurnLimit)) => {
                 eprintln!(
-                    "{} Checkpoint saved. Use /continue or ./koji-code resume {}.",
+                    "{} Checkpoint saved. Use /continue or {}.",
                     display(&e.to_string()),
-                    ui.session.id()
+                    ui.resume_command()
                 );
                 if once {
                     return Ok(2);
