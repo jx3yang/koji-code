@@ -7,6 +7,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     #[error("{0}")]
     Api(String),
+    #[error("{1}")]
+    Rejected(&'static str, String),
     #[error("{0}")]
     ConnectionLost(String),
     #[error("{0}")]

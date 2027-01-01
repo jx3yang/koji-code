@@ -271,7 +271,22 @@ impl Responses {
                             response.status().as_u16()
                         )));
                     }
-                    return Err(rejected(response.status()));
+                    let status = response.status();
+                    let mut detail = Vec::new();
+                    if status.as_u16() == 429 {
+                        let mut body = response.into_body();
+                        while let Some(Ok(frame)) = body.frame().await {
+                            check()?;
+                            if let Some(data) = frame.data_ref() {
+                                if detail.len() + data.len() > 16384 {
+                                    detail.clear();
+                                    break;
+                                }
+                                detail.extend_from_slice(data);
+                            }
+                        }
+                    }
+                    return Err(rejected(status, &detail));
                 }
                 let mut body = response.into_body();
                 let mut bytes = Vec::new();
@@ -348,7 +363,46 @@ fn expired() -> Error {
         "Model server request deadline exceeded. The request may have been processed.".into(),
     )
 }
-fn rejected(status: StatusCode) -> Error {
+#[test]
+fn sanitized_rejections() {
+    for (code, reason) in [
+        ("credit_balance_exhausted", "credits"),
+        ("insufficient_quota", "quota"),
+        ("rate_limit_exceeded", "rate_limit"),
+        ("unknown", "http_429"),
+    ] {
+        let body = serde_json::json!({"error":{"code":code,"message":"private"}}).to_string();
+        let err = rejected(StatusCode::TOO_MANY_REQUESTS, body.as_bytes());
+        assert!(!err.to_string().contains("private"));
+        assert!(matches!(err,Error::Rejected(tag,_) if tag==reason));
+    }
+}
+
+fn rejected(status: StatusCode, detail: &[u8]) -> Error {
+    let reason = match status.as_u16() {
+        429 => match serde_json::from_slice::<Value>(detail).unwrap_or_default()["error"]["code"]
+            .as_str()
+        {
+            Some("credit_balance_exhausted") => {
+                return Error::Rejected("credits", "OpenAI API credits exhausted.".into());
+            }
+            Some("insufficient_quota") => {
+                return Error::Rejected(
+                    "quota",
+                    "OpenAI API quota exceeded. Check billing and spending limits.".into(),
+                );
+            }
+            Some("rate_limit_exceeded") => {
+                return Error::Rejected("rate_limit", "OpenAI request rate limit reached.".into());
+            }
+            _ => "http_429",
+        },
+        401 => "auth",
+        403 => "access",
+        404 => "model",
+        500..=599 => "server",
+        _ => "api",
+    };
     let hint = match status.as_u16() {
         401 => "Check the API key.",
         403 => "Check project permissions and model access.",
@@ -356,10 +410,10 @@ fn rejected(status: StatusCode) -> Error {
         429 => "Check API credits and rate limits.",
         _ => "Request rejected or service unavailable.",
     };
-    Error::Api(format!(
-        "OpenAI API returned HTTP {}. {hint}",
-        status.as_u16()
-    ))
+    Error::Rejected(
+        reason,
+        format!("OpenAI API returned HTTP {}. {hint}", status.as_u16()),
+    )
 }
 
 // serde_json::Value normally silently overwrites duplicate object fields.

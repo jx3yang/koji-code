@@ -18,6 +18,8 @@ The agent loop owns the conversation. The model proposes commands. The CLI sets 
 
 `src/agent.rs` owns dispatch and replay. `src/api.rs` serializes history by reference from an isolated request snapshot. `src/workflows.rs` schedules delegated work. `src/cli/` owns the UI and one-turn Nightwire bridge. CLI main chat defaults to medium effort and low verbosity; the bridge loads the same workspace preferences before applying explicit model and effort overrides. Worker tiers and host permissions stay independent. Replay keeps the newest eight tool results whole. Beyond 128 KiB of cumulative tool results, large older shell outputs retain their head, tail and status in each request. Checkpoints, user text and delegation reports remain intact. Each request opens a new connection, with no automatic retries.
 
+The bridge exports fixed error reasons only. HTTP 429 distinguishes `credits` (credit_balance_exhausted), `quota`, `rate_limit` and ambiguous `http_429`. Other rejections can report `auth`, `access`, `model`, `server` or `api`. Provider error text is never forwarded.
+
 ## Answer style
 
 Give the result first, then the evidence and caveats needed to use it. Completeness means addressing the request, not exhausting the topic. On follow-ups, build on verified facts rather than restating them. Keep requested detail, citations and handoff context. Set `text.verbosity` to `low` for main and worker requests. This guides the response rather than imposing a token cap or reducing reasoning effort.

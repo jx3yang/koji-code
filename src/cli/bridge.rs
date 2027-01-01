@@ -619,6 +619,9 @@ fn serve(
     .map_err(|error| match error {
         Error::Storage(_) => "session",
         Error::Io(_) => "io",
+        Error::Rejected(code, _) => code,
+        Error::ConnectionLost(_) => "connection",
+        Error::TurnLimit => "turn_limit",
         _ => "api",
     })?;
     if answer.trim().is_empty() {

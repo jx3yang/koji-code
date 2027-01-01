@@ -734,7 +734,9 @@ impl Agent {
                 let last = self.remaining == Some(0) && index + 1 == count;
                 let result = match response {
                     Ok(r) => self.accept(job, r, last, io),
-                    Err(e @ (Error::Api(_) | Error::Protocol(_))) => Err(Stop::Model(e)),
+                    Err(e @ (Error::Api(_) | Error::Rejected(..) | Error::Protocol(_))) => {
+                        Err(Stop::Model(e))
+                    }
                     Err(e) => Err(Stop::Fatal(e)),
                 };
                 match result {
