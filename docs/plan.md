@@ -45,3 +45,5 @@ Use isolated Windows console records, Linux pseudo-terminals and gated fake resp
 ## 6. Check Nightwire offline
 
 Run the bridge tests with the fake transport. Check the legacy frame sequence, workspace settings, explicit overrides, stream-off and preview before final output. Run the compact replay fixture and check Unicode boundaries, call IDs, recent results, delegation reports and untouched checkpoint data. Trimmed bytes measure replay payload reduction. Measure live latency separately.
+
+For negotiated text steering, hold a simulated model request open and verify cancellation, ordered user messages, no stale tool execution and one `steered` event per ID after checkpoint success. Fail a save and check for no acknowledgement. Cross a correction with a pending approval; neither its text nor the stale reply may authorize execution. Check bridge exit while the caller still holds stdin open.

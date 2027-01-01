@@ -1,11 +1,14 @@
-//! One Nightwire turn. Only the conversation thread owns the pipe; request
-//! threads get the model settings and sandbox notice, never the approval reader.
+//! One Nightwire turn. One reader frames stdin; only the conversation owner
+//! interprets messages, writes stdout, accepts proposals and saves checkpoints.
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use koji_code::{Preview, Report, RequestSpec, Response, Runner, Transport, session::valid_id};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{cell::RefCell, ffi::OsStr, io::BufRead, path::Path, rc::Rc};
+use std::{
+    cell::RefCell, collections::HashSet, ffi::OsStr, io::BufRead, path::Path, rc::Rc, sync::mpsc,
+    thread,
+};
 
 // Only fixed reason codes cross the wire, never paths, provider errors or input.
 type Turn<T> = std::result::Result<T, &'static str>;
@@ -13,14 +16,15 @@ type Turn<T> = std::result::Result<T, &'static str>;
 trait Wire {
     fn send(&self, event: Value) -> io::Result<()>;
     fn line(&self) -> io::Result<String>;
+    fn poll(&self) -> io::Result<Option<String>>;
 }
 
-struct Pipe<R, W> {
-    input: RefCell<R>,
+struct Pipe<W> {
+    input: mpsc::Receiver<io::Result<String>>,
     output: RefCell<W>,
 }
 
-impl<R: BufRead, W: Write> Wire for Pipe<R, W> {
+impl<W: Write> Wire for Pipe<W> {
     fn send(&self, event: Value) -> io::Result<()> {
         let mut out = self.output.borrow_mut();
         writeln!(out, "{event}")?;
@@ -28,16 +32,66 @@ impl<R: BufRead, W: Write> Wire for Pipe<R, W> {
     }
 
     fn line(&self) -> io::Result<String> {
+        self.input
+            .recv()
+            .map_err(|_| io::ErrorKind::UnexpectedEof)?
+    }
+
+    fn poll(&self) -> io::Result<Option<String>> {
+        // EOF is valid after a complete request, but never an approval.
+        self.input.try_recv().ok().transpose()
+    }
+}
+
+fn read_lines(mut reader: impl BufRead, sender: mpsc::SyncSender<io::Result<String>>) {
+    loop {
         let mut line = String::new();
-        self.input.borrow_mut().read_line(&mut line)?;
-        if !line.ends_with('\n') {
-            return Err(io::ErrorKind::UnexpectedEof.into());
+        match reader.read_line(&mut line) {
+            Ok(0) => return,
+            Ok(_) if line.ends_with('\n') => {
+                line.pop();
+                if line.ends_with('\r') {
+                    line.pop();
+                }
+                if sender.send(Ok(line)).is_err() {
+                    return;
+                }
+            }
+            other => {
+                let _ = sender.send(Err(other
+                    .err()
+                    .unwrap_or_else(|| io::ErrorKind::UnexpectedEof.into())));
+                return;
+            }
         }
-        line.pop();
-        if line.ends_with('\r') {
-            line.pop();
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", deny_unknown_fields)]
+enum Control {
+    #[serde(rename = "steer")]
+    Steer { id: String, text: String },
+}
+
+#[derive(Default)]
+struct Corrections {
+    seen: HashSet<String>,
+    queued: Vec<(String, String)>,
+    awaiting_save: Vec<String>,
+}
+
+impl Corrections {
+    fn receive(&mut self, line: &str) -> io::Result<()> {
+        let Control::Steer { id, text } =
+            serde_json::from_str(line).map_err(|_| io::ErrorKind::InvalidData)?;
+        if id.trim().is_empty() || id.len() > 128 || text.trim().is_empty() {
+            return Err(io::ErrorKind::InvalidData.into());
         }
-        Ok(line)
+        if self.seen.insert(id.clone()) {
+            self.queued.push((id, text));
+        }
+        Ok(())
     }
 }
 
@@ -305,6 +359,7 @@ struct Conversation<'a> {
     model: &'a str,
     pending: Option<String>,
     events: bool,
+    corrections: Option<Corrections>,
     draft: String,
     last: Option<Instant>,
 }
@@ -344,7 +399,41 @@ impl AgentIo for Conversation<'_> {
         }
     }
     fn checkpoint(&mut self, state: &Checkpoint) -> Result<()> {
-        self.session.save(state, self.key)
+        self.session.save(state, self.key)?;
+        // Agent::steer saves the updated history before restarting. Never
+        // acknowledge at receipt or on the pre-steering command checkpoint.
+        if let Some(corrections) = &mut self.corrections {
+            for id in corrections.awaiting_save.drain(..) {
+                self.pipe.send(json!({"type":"steered", "id":id}))?;
+            }
+        }
+        Ok(())
+    }
+    fn steer(&mut self) -> Steering {
+        let Some(corrections) = &mut self.corrections else {
+            return Steering::default();
+        };
+        let mut steering = Steering::default();
+        // Bound each drain so a continuous input stream cannot starve a turn.
+        for _ in 0..32 {
+            match self.pipe.poll() {
+                Ok(None) => break,
+                Ok(Some(line)) if corrections.receive(&line).is_ok() => (),
+                _ => {
+                    // Unexpected control data must not let a proposal execute.
+                    steering.pause = true;
+                    return steering;
+                }
+            }
+        }
+        for (id, text) in corrections.queued.drain(..) {
+            corrections.awaiting_save.push(id);
+            steering.messages.push(Value::String(text));
+        }
+        if !steering.messages.is_empty() {
+            self.pending = None;
+        }
+        steering
     }
     fn emit(&mut self, text: &str) {
         self.pending = Some(text.to_owned());
@@ -363,7 +452,18 @@ impl AgentIo for Conversation<'_> {
         self.pipe.send(
             json!({"type":"approval", "command":proposal.value(), "mode":mode, "strict":manual}),
         )?;
-        Ok(self.pipe.line()? == "yes")
+        loop {
+            let line = self.pipe.line()?;
+            let Some(corrections) = &mut self.corrections else {
+                return Ok(line == "yes");
+            };
+            if matches!(line.as_str(), "yes" | "no") {
+                // A correction crossed this approval. Consume its reply so
+                // it cannot authorize a future command, but skip the stale one.
+                return Ok(line == "yes" && corrections.queued.is_empty());
+            }
+            corrections.receive(&line)?;
+        }
     }
 }
 
@@ -425,6 +525,11 @@ fn serve(
     agent.config.auto = !opts.no_auto;
     agent.config.max_turns = opts.max_turns;
     let mut started = json!({"type":"started", "session":session.id()});
+    // Legacy PowerShell brokers exchange untagged JSON tool replies.
+    let steering = events && !req.windows_access;
+    if steering {
+        started["steering"] = true.into();
+    }
     if events {
         started["model"] = json!(chat.model);
         started["effort"] = json!(chat.effort.map(|e| e.as_str()));
@@ -437,6 +542,7 @@ fn serve(
         model: &client.model,
         pending: None,
         events,
+        corrections: steering.then(Corrections::default),
         draft: String::new(),
         last: None,
     };
@@ -458,8 +564,18 @@ fn serve(
 }
 
 pub(super) fn run(opts: Options) -> u8 {
+    // The client waits for exit before closing stdin. A blocked reader must
+    // not delay the final result, so its lifetime is the one-turn process.
+    let (sender, input) = mpsc::sync_channel(32);
+    if thread::Builder::new()
+        .name("bridge-input".into())
+        .spawn(move || read_lines(io::stdin().lock(), sender))
+        .is_err()
+    {
+        return 1;
+    }
     let pipe = Rc::new(Pipe {
-        input: RefCell::new(io::BufReader::new(io::stdin())),
+        input,
         output: RefCell::new(io::stdout()),
     });
     let result = serve(
@@ -495,6 +611,148 @@ mod tests {
     fn payload() -> Value {
         json!({"prompt":"question", "session":null, "model":null, "effort":null, "images":[],
             "writable":true, "network":true, "windows_access":false, "full_host":true, "sandbox":null})
+    }
+
+    #[test]
+    fn negotiated_steering_supersedes_proposals_and_persists_in_order() {
+        let root = tempfile::tempdir().unwrap();
+        let api = Arc::new(Fake::default());
+        api.reply(vec![bash("echo stale > marker")]);
+        api.reply(vec![message("revised")]);
+        let input = r#"{"type":"steer","id":"a","text":"focus on tests"}
+{"type":"steer","id":"b","text":"yes"}
+"#;
+        let events = api.exchange_with(root.path(), &payload(), input, true);
+        assert_eq!(events[0]["steering"], true);
+        assert!(!events.iter().any(|e| e["type"] == "approval"));
+        assert!(!root.path().join("marker").exists());
+        let acks: Vec<_> = events.iter().filter(|e| e["type"] == "steered").collect();
+        assert_eq!(
+            acks,
+            [
+                &json!({"type":"steered","id":"a"}),
+                &json!({"type":"steered","id":"b"})
+            ]
+        );
+        assert_eq!(events.last().unwrap()["answer"], "revised");
+        let calls = api.requests.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        let history = &calls[1].history;
+        assert_eq!(history.len(), 3);
+        assert_eq!(
+            history[1],
+            json!({"role":"user","content":"focus on tests"})
+        );
+        assert_eq!(history[2], json!({"role":"user","content":"yes"}));
+        let session = Session::open_in(root.path(), root.path(), Selection::Latest).unwrap();
+        assert!(session.restore().unwrap().history.starts_with(history));
+    }
+
+    #[test]
+    fn correction_crossing_approval_never_authorizes_and_ack_waits_for_save() {
+        let root = tempfile::tempdir().unwrap();
+        let session = Session::open_in(root.path(), root.path(), Selection::New).unwrap();
+        let key = key();
+        let (sender, input) = mpsc::sync_channel(8);
+        let pipe = Pipe {
+            input,
+            output: RefCell::new(Vec::new()),
+        };
+        let mut chat = Conversation {
+            pipe: &pipe,
+            session: &session,
+            key: &key,
+            model: DEFAULT_MODEL,
+            pending: None,
+            events: true,
+            corrections: Some(Corrections::default()),
+            draft: String::new(),
+            last: None,
+        };
+        let correction = json!({"type":"steer","id":"one","text":"yes"}).to_string();
+        sender.send(Ok(correction.clone())).unwrap();
+        sender.send(Ok("yes".into())).unwrap();
+        let proposal = Proposal::Bash {
+            command: "echo stale".into(),
+        };
+        assert!(!chat.approve(&proposal, true).unwrap());
+        let mut state = Checkpoint::default();
+        chat.checkpoint(&state).unwrap();
+        let sent = || String::from_utf8(pipe.output.borrow().clone()).unwrap();
+        assert!(!sent().contains("steered"));
+        sender.send(Ok(correction)).unwrap();
+        let steering = chat.steer();
+        assert!(!steering.pause);
+        assert_eq!(steering.messages, ["yes"]);
+        state
+            .history
+            .push(json!({"role":"user", "content":"synthetic-bridge-test-credential"}));
+        assert!(chat.checkpoint(&state).is_err());
+        assert!(!sent().contains("steered"));
+        state.history[0]["content"] = steering.messages[0].clone();
+        chat.checkpoint(&state).unwrap();
+        assert_eq!(sent().matches("steered").count(), 1);
+        sender.send(Ok("no".into())).unwrap();
+        assert!(!chat.approve(&proposal, true).unwrap());
+        sender.send(Ok("yes".into())).unwrap();
+        assert!(
+            chat.steer().pause,
+            "stray approvals must not reach a later command"
+        );
+    }
+
+    #[test]
+    fn steer_interrupts_an_inflight_request_without_waiting_for_completion() {
+        struct Gated(mpsc::SyncSender<io::Result<String>>, mpsc::Sender<bool>);
+        impl Transport for Gated {
+            fn create(
+                &self,
+                req: RequestSpec,
+                cancel: Cancellation,
+                _: Preview,
+            ) -> Result<Response> {
+                if req.history.len() == 1 {
+                    self.0
+                        .send(Ok(
+                            json!({"type":"steer","id":"a","text":"redirect"}).to_string()
+                        ))
+                        .unwrap();
+                    let start = Instant::now();
+                    while !cancel.is_cancelled() && start.elapsed() < Duration::from_secs(3) {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    self.1.send(cancel.is_cancelled()).unwrap();
+                    return Err(Error::Interrupted);
+                }
+                assert_eq!(req.history[1]["content"], "redirect");
+                Ok(Response {
+                    output: vec![message("revised")],
+                    ..Default::default()
+                })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (sender, input) = mpsc::sync_channel(2);
+        sender.send(Ok(payload().to_string())).unwrap();
+        let pipe = Rc::new(Pipe {
+            input,
+            output: RefCell::new(Vec::new()),
+        });
+        let (tx, rx) = mpsc::channel();
+        serve(
+            pipe.clone(),
+            Options::default(),
+            dir.path().as_os_str(),
+            true,
+            |selection| {
+                let session = Session::open_in(dir.path(), dir.path(), selection).unwrap();
+                Ok((session, key(), Arc::new(Gated(sender, tx))))
+            },
+        )
+        .unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(1)).unwrap());
+        let events = String::from_utf8(pipe.output.take()).unwrap();
+        assert!(events.find("steered").unwrap() < events.find("revised").unwrap());
     }
 
     #[test]
@@ -610,8 +868,10 @@ mod tests {
             replies: &str,
             enhanced: bool,
         ) -> Vec<Value> {
+            let (sender, input) = mpsc::sync_channel(replies.lines().count() + 1);
+            read_lines(Cursor::new(format!("{req}\r\n{replies}")), sender);
             let pipe = Rc::new(Pipe {
-                input: RefCell::new(Cursor::new(format!("{req}\r\n{replies}"))),
+                input,
                 output: RefCell::new(Vec::new()),
             });
             let result = serve(

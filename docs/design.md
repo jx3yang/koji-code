@@ -74,6 +74,14 @@ Each request runs on a disposable thread with its own Tokio runtime and a histor
 
 Charge the whole batch against the request budget, then apply steering before accepting any response. At a Bash boundary record its result first. Steering unwinds the old schedule, closes an outstanding parent delegation if present, checkpoints ordered user messages, and continues on the main agent with the remaining budget. Abandoned private worker histories are not merged. A stopped workflow can leave workspace changes. Drafts and the submission queue are in memory until handoff; a hard stop before the boundary can lose them.
 
+## Nightwire live follow-ups
+
+The one-turn bridge advertises `"steering":true` in `started` when `KOJI_NIGHTWIRE_EVENTS=1` and legacy PowerShell proxying is disabled. Wait for this flag, not just the binary version. Older clients can ignore it. Without the flag, queue follow-ups for a later turn.
+
+- The trusted supervisor sends one JSON line per correction: `{"type":"steer","id":"t1","text":"Focus on tests"}`. Use a unique nonblank string ID (up to 128 UTF-8 bytes) for each correction within the turn. Text is a user message, not a command, settings change or authorization. Images remain initial-request only.
+- A single bounded reader feeds the owner thread even while the model streams. Steering preempts the pending model round. During Bash the command result is recorded first. Only after saving the correction does Koji emit `{"type":"steered","id":"t1"}`. Repeat IDs in a turn are ignored. The ack confirms persistence, not completion. If `result` wins the race, retain unacknowledged follow-ups for the next turn. A broken pipe after persistence is ambiguous; reconcile rather than automatically replaying side effects.
+- Approval still requires a separate plain `yes` or `no` line. If a correction crosses an approval, the supervisor must still answer the approval. Koji consumes its reply, skips the stale action and applies the correction. No message grants access or upgrades the sandbox.
+
 ## Delegation and explicit modes
 
 Main requests advertise four strict schemas by default. Each takes a nonempty command or task string. Agent also requires a tier. Dispatch by function name only. Reject legacy `koji:` prefixes rather than interpreting them as shell commands. Neither ordinary messages nor tool outputs dispatch work. `--no-auto` and child requests advertise only Bash and reject attempted delegation. Explicit modes remain available. `--ask` gates each model-initiated delegation and each Bash command separately.
