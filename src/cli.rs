@@ -426,9 +426,7 @@ fn start(opts: Options) -> Result<u8> {
     if ui.interactive {
         ui.live.surface.editor.restore(&agent.state.history);
         eprintln!("↑↓ history · Tab commands · Ctrl/Alt-V screenshot · /tools commands · /help");
-        if cfg!(unix) {
-            eprintln!("While working: Enter to steer · Ctrl-G pauses · Ctrl-C stops");
-        }
+        eprintln!("While working: Enter to steer · Ctrl-G pauses · Ctrl-C stops");
     } else if !once {
         eprintln!("/help for commands · Ctrl-C stops");
     }

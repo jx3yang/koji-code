@@ -166,6 +166,24 @@ mod tests {
         assert_eq!(count as usize, records.len());
     }
 
+    // The isolated child has a watchdog for stalled input and joins.
+    fn wait_for_drain() {
+        loop {
+            let mut n = 0;
+            // SAFETY: the isolated input handle is live until test teardown.
+            unsafe {
+                assert_ne!(
+                    GetNumberOfConsoleInputEvents(GetStdHandle(STD_INPUT_HANDLE), &mut n),
+                    0
+                )
+            };
+            if n == 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn isolated_console_approval_and_interrupt() {
         if std::env::var_os("KOJI_TEST_CONSOLE").is_none() {
@@ -246,6 +264,58 @@ mod tests {
             surface.editor.images.submit(line).as_array().unwrap().len(),
             4
         );
+        let redirect: Vec<_> = "redirect\rkeep"
+            .encode_utf16()
+            .map(|ch| key(0, ch, 0))
+            .collect();
+        write_records(&redirect);
+        crate::cli::tests::check_interactive_steering();
+
+        // A single poll at a model response boundary must see Enter even
+        // behind key-up records, modifiers and split UTF-16 characters.
+        let mut live = crate::cli::composer::Live::default();
+        live.surface.start("Thinking".into()).unwrap();
+        let mut up = key(0, 0, 0);
+        up.Event.KeyEvent.bKeyDown = 0;
+        let mut records = vec![up; 80];
+        for ch in "change \u{1f680}\rnext\rdraft".encode_utf16() {
+            records.extend([key(0, ch, 0), up]);
+        }
+        write_records(&records);
+        let queued = live.surface.steer().unwrap();
+        assert_eq!(queued.messages, ["change \u{1f680}", "next"]);
+        assert!(!queued.pause);
+        assert_eq!(live.surface.editor.text, "draft");
+
+        // The Bash reader queues edits without cancelling the command. A
+        // partial draft survives Ctrl-G and the return to idle editing.
+        live.command(cancel.token.clone()).unwrap();
+        write_records(&[
+            key(0, 13, 0),
+            key(0, 120, 0),
+            key(b'G' as u16, 7, LEFT_CTRL_PRESSED),
+        ]);
+        wait_for_drain();
+        live.join().unwrap();
+        let queued = live.surface.steer().unwrap();
+        assert_eq!(queued.messages, ["draft"]);
+        assert!(queued.pause && !cancel.token.is_cancelled());
+        live.finish().unwrap();
+        write_records(&[key(0, 13, 0)]);
+        assert_eq!(live.surface.read().unwrap().as_deref(), Some("x"));
+
+        live.surface.start("Thinking".into()).unwrap();
+        inject(&[VK_F8]);
+        assert!(live.surface.steer().unwrap().messages.is_empty());
+        live.surface.before_approval().unwrap();
+        // Even if command_finished is skipped, finish must reclaim the draft.
+        live.surface.editor.insert("keep");
+        let stop = Cancellation::new();
+        live.command(stop.clone()).unwrap();
+        stop.cancel();
+        live.finish().unwrap();
+        assert_eq!(live.surface.editor.text, "keep");
+
         let y = b'Y' as u16;
         for (stale, fresh, allowed) in [
             (VK_F8, vec![y], false),
@@ -254,21 +324,7 @@ mod tests {
         ] {
             inject(&[stale]);
             let writer = thread::spawn(move || {
-                // Wait for the console drain, not a fixed startup delay.
-                loop {
-                    let mut n = 0;
-                    // SAFETY: the test input handle remains valid until join.
-                    unsafe {
-                        assert_ne!(
-                            GetNumberOfConsoleInputEvents(GetStdHandle(STD_INPUT_HANDLE), &mut n),
-                            0
-                        );
-                    }
-                    if n == 0 {
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(5));
-                }
+                wait_for_drain();
                 thread::sleep(Duration::from_millis(20));
                 inject(&fresh);
             });

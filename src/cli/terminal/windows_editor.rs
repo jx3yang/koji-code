@@ -58,8 +58,8 @@ impl Drop for Output {
     }
 }
 
-// Only the idle editor reads console records. During work F8 must remain
-// exclusively owned by fresh_reply, never by a concurrent key listener.
+// Move this decoder with the live draft during Bash. It is released before
+// fresh_reply takes exclusive ownership of the input buffer for approval.
 #[derive(Default)]
 pub(crate) struct Keyboard {
     high: Option<u16>,
@@ -69,25 +69,39 @@ impl Keyboard {
         Ok(Self::default())
     }
     pub fn read(&mut self, ms: i32) -> Result<Vec<u8>> {
-        check_interrupt()?;
-        // SAFETY: wait for one record, and inspect the union only for KEY_EVENT.
-        unsafe {
-            let handle = GetStdHandle(STD_INPUT_HANDLE);
-            match WaitForSingleObject(handle, ms as u32) {
-                WAIT_TIMEOUT => return Ok(vec![]),
-                WAIT_OBJECT_0 => (),
-                _ => return Err(io::Error::last_os_error().into()),
+        // A zero-timeout read is a live drain. An ignored key-up, resize or
+        // high surrogate is not EOF: Enter may already be queued behind it.
+        let mut records = [INPUT_RECORD::default(); 64];
+        let mut bytes = Vec::new();
+        // Bound even a flood of records that decode to no bytes (e.g. mouse
+        // events). Never let it strand a command join or allow a stale action.
+        for _ in 0..1024 {
+            check_interrupt()?;
+            // SAFETY: stdin is borrowed, this editor is the sole reader and
+            // the union is inspected only for initialized key events.
+            unsafe {
+                let handle = GetStdHandle(STD_INPUT_HANDLE);
+                match WaitForSingleObject(handle, ms as u32) {
+                    WAIT_TIMEOUT => return Ok(bytes),
+                    WAIT_OBJECT_0 => (),
+                    _ => return Err(io::Error::last_os_error().into()),
+                }
+                let mut n = 0;
+                let count = if ms == 0 { records.len() as u32 } else { 1 };
+                if ReadConsoleInputW(handle, records.as_mut_ptr(), count, &mut n) == 0 {
+                    return Err(io::Error::last_os_error().into());
+                }
+                for record in &records[..n as usize] {
+                    if record.EventType as u32 == KEY_EVENT {
+                        bytes.extend(self.decode(record.Event.KeyEvent));
+                    }
+                }
             }
-            let mut e = INPUT_RECORD::default();
-            let mut n = 0;
-            if ReadConsoleInputW(handle, &mut e, 1, &mut n) == 0 {
-                return Err(io::Error::last_os_error().into());
+            if ms != 0 || !bytes.is_empty() {
+                return Ok(bytes);
             }
-            if n == 0 || e.EventType as u32 != KEY_EVENT {
-                return Ok(vec![]);
-            }
-            Ok(self.decode(e.Event.KeyEvent))
         }
+        Err(io::Error::other("Console input overflow.").into())
     }
     fn decode(&mut self, key: KEY_EVENT_RECORD) -> Vec<u8> {
         if key.bKeyDown == 0 {

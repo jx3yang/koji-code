@@ -190,7 +190,7 @@ impl Surface {
     }
     pub fn start(&mut self, label: String) -> Result<()> {
         self.clear();
-        if cfg!(unix) && self.keyboard.is_none() {
+        if self.keyboard.is_none() {
             self.keyboard = Some(Keyboard::new()?);
         }
         self.progress = Some((label, Instant::now()));
@@ -246,7 +246,6 @@ impl Surface {
         let w = dims.0.saturating_sub(1).max(1);
         let h = dims.1.max(1);
         let working = self.progress.is_some();
-        let show_draft = !working || cfg!(unix);
         let status = self
             .editor
             .notice
@@ -265,22 +264,13 @@ impl Surface {
                     } else {
                         String::new()
                     };
-                    let hint = if show_draft { "" } else { " · Ctrl-C stops" };
-                    format!("{state}{icon} {label} · {}s{hint}", elapsed.as_secs())
+                    format!("{state}{icon} {label} · {}s", elapsed.as_secs())
                 })
             })
             .or_else(|| self.settings.clone());
         if self.cached.as_ref().is_none_or(|(size, _)| *size != dims) {
             let height = h.saturating_sub(usize::from(status.is_some())).max(1);
-            let draft = if show_draft {
-                layout(&self.editor, w, height, working, color)
-            } else {
-                Layout {
-                    rows: vec![],
-                    below: 0,
-                    col: 0,
-                }
-            };
+            let draft = layout(&self.editor, w, height, working, color);
             self.cached = Some((dims, draft));
         }
         let (_, draft) = self.cached.as_ref().unwrap();
@@ -297,7 +287,7 @@ impl Surface {
                 }
             }
             lines.push(paint(&fit(&status, w), "36", color));
-            if working && show_draft && lines.len() + draft.rows.len() < h {
+            if working && lines.len() + draft.rows.len() < h {
                 lines.push(String::new());
             }
         }
@@ -399,17 +389,19 @@ mod tests {
         s.clear();
         assert!(s.preview.is_empty());
     }
-    #[cfg(windows)]
     #[test]
-    fn command_teardown_reclaims_draft_even_without_command_finished() {
-        let mut live = Live::default();
-        live.surface.editor.insert("keep");
-        let cancel = Cancellation::new();
-        live.command(cancel.clone()).unwrap();
-        cancel.cancel();
-        live.finish().unwrap();
-        assert!(live.worker.is_none());
-        assert_eq!(live.surface.editor.text, "keep");
-        assert!(live.surface.progress.is_none());
+    fn progress_shows_steering_prompt_and_draft() {
+        let mut s = Surface {
+            progress: Some(("Running Bash".into(), Instant::now())),
+            ..Default::default()
+        };
+        let frame = s.compose((80, 6), false);
+        assert!(frame.contains("Running Bash") && frame.contains("Enter to steer"));
+        s.frame.erase();
+        s.clear();
+        s.editor.insert("keep this draft");
+        s.progress = Some(("Thinking".into(), Instant::now()));
+        assert!(s.compose((80, 6), false).contains("keep this draft"));
+        s.frame.erase();
     }
 }

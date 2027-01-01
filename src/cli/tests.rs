@@ -319,9 +319,9 @@ fn multipart_routes_and_json_fallback() {
     }
 }
 
+// Requires an isolated console with a queued correction, never the developer's stdin.
 #[cfg(windows)]
-#[test]
-fn interactive_main_streams_workers_do_not_and_steering_preempts_stale_answer() {
+pub(super) fn check_interactive_steering() {
     let dir = tempfile::tempdir().unwrap();
     let (mut agent, mut ui, script) = setup(
         &dir,
@@ -333,11 +333,6 @@ fn interactive_main_streams_workers_do_not_and_steering_preempts_stale_answer() 
         ],
     );
     ui.interactive = true;
-    ui.live
-        .surface
-        .editor
-        .feed(b"redirect\rkeep", true)
-        .unwrap();
     assert_eq!(agent.ask("test", &mut ui).unwrap(), "final");
     ui.live.finish().unwrap();
     assert_eq!(ui.live.surface.editor.text, "keep");

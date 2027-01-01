@@ -25,7 +25,7 @@ cargo build --release --locked
 .\koji-code.cmd --ask
 ```
 
-Use `.\koji-code.cmd` wherever the examples show `./koji-code`. Commands run through Git Bash. Press F8 to approve or any other key to deny. Use `/paste` for multiline input and `/image` for a screenshot, then type your question or submit an empty line to discard it. Native Windows supports history and completion at idle, but not live steering or Ctrl-G pause.
+Use `.\koji-code.cmd` wherever the examples show `./koji-code`. Commands run through Git Bash. Use `/paste` for multiline input and `/image` for a screenshot, then type your question or submit an empty line to discard it. While Koji works, type a correction and press Enter to steer, or press Ctrl-G to pause. At an approval prompt only a fresh F8 approves.
 
 Run `auth` after moving from WSL unless you set `OPENAI_API_KEY`. Windows encrypts saved credentials and checkpoints with your account's DPAPI key. WSL history does not migrate automatically. Keep your profile, state and temporary folders private.
 
@@ -185,7 +185,7 @@ The native CLI sends **medium** reasoning effort and low text verbosity by defau
 
 Start `./koji-code` (or `./koji-code --ask`) for interactive chat. Answers render as terminal Markdown, including tables, lists, quotes, links and fenced code with colored diffs. Main chat streams a rolling preview above the input line. Only the completed answer stays in the transcript. `NO_COLOR=1` disables styling; redirect stdout for plain Markdown.
 
-**Paste a screenshot.** Copy a screenshot, then press **Alt-V** at `koji ›`, including while Koji is working on Linux. Ctrl-V also works if your terminal forwards it. On WSL2, Windows Terminal may reserve Ctrl-V for text paste. If your terminal intercepts both shortcuts, type `/image` and press Enter at the idle prompt instead. Add your question beside `[Image #1]` and press Enter to send. Delete the marker before submitting to omit the image. Use your terminal's usual text paste shortcut (often Ctrl-Shift-V) for text.
+**Paste a screenshot.** Copy a screenshot, then press **Alt-V** at `koji ›`, including while Koji is working. Ctrl-V also works if your terminal forwards it. On WSL2, Windows Terminal may reserve Ctrl-V for text paste. If your terminal intercepts both shortcuts, type `/image` and press Enter at the idle prompt instead. Add your question beside `[Image #1]` and press Enter to send. Delete the marker before submitting to omit the image. Use your terminal's usual text paste shortcut (often Ctrl-Shift-V) for text.
 
 Screenshot paste supports clipboard PNGs up to 10 MiB each via `wl-paste` (Wayland, package `wl-clipboard`), `xclip` (X11), or Windows PowerShell (Windows or WSL). Only this feature needs a clipboard helper. Submitted images go to the API, count toward usage, and persist in checkpoints for replay. Crop out sensitive information first.
 
@@ -194,10 +194,10 @@ Screenshot paste supports clipboard PNGs up to 10 MiB each via `wl-paste` (Wayla
 - During thinking, Enter interrupts the local wait immediately. Koji discards the entire superseded round, checkpoints your messages in order and starts a new request with the updated conversation. It cannot edit a request already sent to the API. Interrupted requests count toward the turn limit and may still be billed even if usage totals are unavailable.
 - During Bash, corrections queue until the command finishes or hits its timeout. Koji records the result first; changes are not rolled back.
 - Steering during Agent, Zerg or Cook stops the remaining plan and returns control to the main conversation. Use a new mode command at idle to start a fresh plan. While busy, input is conversation text, not slash commands.
-- Steering needs an interactive Linux terminal. Single-task commands, pipes and `TERM=dumb` do not use the live composer. Input is only persistent after handoff to the conversation thread.
+- Steering needs an interactive terminal on Windows, Linux or WSL. Single-task commands, pipes and `TERM=dumb` do not use the live composer. Input is only persistent after handoff to the conversation thread.
 - On Linux and WSL, at an approval prompt, type a fresh `y` or `yes` and Enter to approve. The prompt does not use history, queued text or bracketed paste.
 
-**Recover without restarting.** On Linux, press **Ctrl-G** during thinking to stop waiting and return to the prompt with your draft intact. During Bash, the pause takes effect after the result is saved. A lost connection or a model round exceeding the configured deadline (default **180 seconds total**), including streaming time, also pauses the task. Koji saves a checkpoint and discards all proposals from that round. Type `/continue` to retry with a fresh request budget, or give new instructions in main chat. A paused delegation requires `/continue` or `/clear`. There are no automatic retries. Single-task commands exit with code 2 on pause; use `./koji-code resume`.
+**Recover without restarting.** Press **Ctrl-G** during thinking to stop waiting and return to the prompt with your draft intact. During Bash, the pause takes effect after the result is saved. A lost connection or a model round exceeding the configured deadline (default **180 seconds total**), including streaming time, also pauses the task. Koji saves a checkpoint and discards all proposals from that round. Type `/continue` to retry with a fresh request budget, or give new instructions in main chat. A paused delegation requires `/continue` or `/clear`. There are no automatic retries. Single-task commands exit with code 2 on pause; use `./koji-code resume`.
 
 Edit your prompt with the arrow keys and recall prompts with ↑ and ↓. Tab completes slash commands. Bracketed paste keeps multiple lines together in compatible terminals. Use `/paste` followed by text and a final `/end` line for explicit multiline input. `/usage` displays token totals. `/exit` leaves a checkpoint and `/clear` removes the current conversation and its checkpoint.
 
