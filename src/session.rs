@@ -47,6 +47,66 @@ impl Workflow {
     }
 }
 
+/// Operator-facing metadata only. Never include arguments, results, paths,
+/// model-generated labels or provider call IDs in the activity feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolStatus {
+    Running,
+    Completed,
+    Failed,
+    Denied,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolRecord {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    pub status: ToolStatus,
+    pub duration_ms: u64,
+    pub history_index: usize,
+}
+
+// Only map literal prefixes to fixed public categories. This is a display
+// hint, never a shell parser, access decision, or replacement for approval.
+fn shell_summary(command: &str) -> &'static str {
+    let mut words = command.split_ascii_whitespace();
+    match (
+        words.next().unwrap_or_default(),
+        words.next().unwrap_or_default(),
+    ) {
+        ("rg" | "grep" | "find" | "fd", _) => "Searching files",
+        ("cat" | "head" | "tail" | "less" | "wc", _) => "Reading files",
+        ("ls" | "pwd" | "tree", _) => "Inspecting workspace",
+        ("git", "diff" | "show" | "status" | "log") => "Reviewing repository changes",
+        ("cargo" | "go" | "npm", "test") | ("pytest", _) => "Running tests",
+        ("cargo" | "go", "build") | ("make", _) => "Building project",
+        ("cargo", "clippy" | "check" | "fmt") => "Checking code",
+        _ => "Shell command",
+    }
+}
+
+impl ToolRecord {
+    pub(crate) fn start(mode: Option<Mode>, command: &str, history_index: usize) -> Result<Self> {
+        let (name, summary) = match mode {
+            None => ("bash", shell_summary(command)),
+            Some(Mode::Agent) => ("agent", "Focused worker"),
+            Some(Mode::Zerg) => ("zerg", "Plan and verify parallel work"),
+            Some(Mode::Cook) => ("cook", "Measure and refine"),
+        };
+        Ok(Self {
+            id: new_id()?,
+            name: name.into(),
+            summary: summary.into(),
+            status: ToolStatus::Running,
+            duration_ms: 0,
+            history_index,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Checkpoint {
     #[serde(default)]
@@ -55,6 +115,8 @@ pub struct Checkpoint {
     pub history: History,
     pub usage: Usage,
     pub workflow: Option<Workflow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_records: Vec<ToolRecord>,
 }
 impl Default for Checkpoint {
     fn default() -> Self {
@@ -64,6 +126,7 @@ impl Default for Checkpoint {
             history: vec![],
             usage: Usage::default(),
             workflow: None,
+            tool_records: vec![],
         }
     }
 }
@@ -74,6 +137,12 @@ fn invalid() -> Error {
 
 impl Checkpoint {
     fn recover(&mut self) -> Result<()> {
+        // This process does not own calls from a previous bridge turn.
+        for record in &mut self.tool_records {
+            if record.status == ToolStatus::Running {
+                record.status = ToolStatus::Interrupted;
+            }
+        }
         let outcome = match self.status {
             Status::Proposed => "Interrupted before execution. No command ran.",
             Status::Executing => {

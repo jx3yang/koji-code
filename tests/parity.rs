@@ -42,6 +42,7 @@ fn python_parity() {
             output_tokens: 3,
         },
         workflow: Some(Workflow::new(Mode::Agent, json!("Synthetic worker"))),
+        tool_records: vec![],
     };
     session.save(&checkpoint, &key).unwrap();
 

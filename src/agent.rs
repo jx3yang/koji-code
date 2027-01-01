@@ -35,7 +35,7 @@ use crate::{
     Status, Tier, ToolResult, Transport,
     api::{REQUEST_DEADLINE, strict_json},
     prompts::request_config,
-    session::{Checkpoint, Workflow},
+    session::{Checkpoint, ToolRecord, ToolStatus, Workflow},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -137,6 +137,11 @@ pub trait AgentIo {
     }
     fn emit(&mut self, _text: &str) {}
     fn info(&mut self, _text: &str) {}
+    /// Opt in to sanitized activity metadata, separate from model history.
+    fn record_tools(&self) -> bool {
+        false
+    }
+    fn tool_record(&mut self, _record: &ToolRecord) {}
     fn thinking(&mut self, _step: usize, _active: usize, _remaining: Option<usize>) {}
     fn command_finished(&mut self, _command: &str, _result: &ToolResult, _elapsed: Duration) {}
     fn request_finished(&mut self, _elapsed: Duration, _input_tokens: u64, _saved_bytes: usize) {}
@@ -162,6 +167,8 @@ pub struct Agent {
     /// For a resumable pause, return Steering { pause: true, .. } instead.
     pub cancel: Cancellation,
     pub remaining: Option<usize>,
+    // A delegation may contain a shell call, but acceptance is serialized.
+    active_tools: Vec<(usize, Instant)>,
 }
 
 // Distinguish model failures from identically typed errors raised by a callback
@@ -279,6 +286,7 @@ impl Agent {
             config: Config::default(),
             cancel: Cancellation::new(),
             remaining: None,
+            active_tools: Vec::new(),
         }
     }
 
@@ -297,6 +305,7 @@ impl Agent {
         io: &mut dyn AgentIo,
     ) -> Result<String> {
         self.ensure_idle()?;
+        self.begin_tool(Some(mode), "", io)?;
         let mut flow = Workflow::new(mode, task.into());
         if mode == Mode::Agent {
             flow.tier = Some(tier.unwrap_or(Tier::Medium));
@@ -340,7 +349,23 @@ impl Agent {
             match result {
                 Ok(Some(answer)) => return Ok(answer),
                 Ok(None) | Err(Stop::Restart) => continue,
-                Err(Stop::Fatal(e) | Stop::Model(e)) => return Err(e),
+                Err(Stop::Fatal(e) | Stop::Model(e)) => {
+                    if !self.active_tools.is_empty() {
+                        let status = match e {
+                            Error::Interrupted
+                            | Error::Paused(_)
+                            | Error::TurnLimit
+                            | Error::ConnectionLost(_) => ToolStatus::Interrupted,
+                            _ => ToolStatus::Failed,
+                        };
+                        while !self.active_tools.is_empty() {
+                            self.end_tool(status, io);
+                        }
+                        // Preserve Proposed/Executing for conservative recovery.
+                        io.checkpoint(&self.state)?;
+                    }
+                    return Err(e);
+                }
             }
         }
     }
@@ -361,6 +386,14 @@ impl Agent {
             Err(Stop::Model(e)) => json!({"mode":mode,"error":e.to_string()}),
             Err(other) => return Err(other),
         };
+        self.end_tool(
+            if result.get("error").is_some() {
+                ToolStatus::Failed
+            } else {
+                ToolStatus::Completed
+            },
+            io,
+        );
         let id = self.state.workflow.take().unwrap().call_id.unwrap();
         self.state.history.push(output(&id, result.to_string()));
         self.save(Status::Working, io)?;
@@ -369,7 +402,32 @@ impl Agent {
 
     pub(crate) fn save(&mut self, status: Status, io: &mut dyn AgentIo) -> Result<()> {
         self.state.status = status;
+        // A failed checkpoint must never be retried by error cleanup.
         io.checkpoint(&self.state)
+            .inspect_err(|_| self.active_tools.clear())
+    }
+    fn begin_tool(
+        &mut self,
+        mode: Option<Mode>,
+        command: &str,
+        io: &mut dyn AgentIo,
+    ) -> Result<()> {
+        if io.record_tools() {
+            let record = ToolRecord::start(mode, command, self.state.history.len())?;
+            self.active_tools
+                .push((self.state.tool_records.len(), Instant::now()));
+            io.tool_record(&record);
+            self.state.tool_records.push(record);
+        }
+        Ok(())
+    }
+    pub(crate) fn end_tool(&mut self, status: ToolStatus, io: &mut dyn AgentIo) {
+        if let Some((index, start)) = self.active_tools.pop() {
+            let record = &mut self.state.tool_records[index];
+            record.status = status;
+            record.duration_ms = start.elapsed().as_millis() as u64;
+            io.tool_record(record);
+        }
     }
     pub(crate) fn flow(&self) -> &Workflow {
         self.state.workflow.as_ref().expect("active workflow")
@@ -399,6 +457,7 @@ impl Agent {
         let redirect = !messages.is_empty();
         if redirect {
             if let Some(flow) = self.state.workflow.take() {
+                self.end_tool(ToolStatus::Interrupted, io);
                 let note = format!(
                     "Stopped {} for new instructions. Prior commands may have changed the workspace. Inspect before proceeding; do not repeat denied actions.",
                     flow.mode
@@ -704,11 +763,13 @@ impl Agent {
             self.save(Status::Paused, io)?;
             return Err(Error::TurnLimit.into());
         }
+        self.begin_tool(proposal.mode(), proposal.value(), io)?;
         self.save(Status::Proposed, io)?;
         self.check_cancel()?;
         let mode = proposal.mode();
         let value = proposal.value();
         let error = |message: &str| json!({"error":message}).to_string();
+        let mut status = ToolStatus::Denied;
         let result = if mode.is_some() && (key.is_some() || !self.config.auto) {
             error("Delegation disabled. Do not retry.")
         } else if mode.is_none() && value.trim_start().starts_with("koji:") {
@@ -741,9 +802,15 @@ impl Agent {
             let start = Instant::now();
             let runner = job.runner.as_deref().unwrap_or(self.runner.as_ref());
             let result = runner.run(value)?;
+            status = if result.exit_code == 0 && !result.timed_out {
+                ToolStatus::Completed
+            } else {
+                ToolStatus::Failed
+            };
             io.command_finished(value, &result, start.elapsed());
             serde_json::to_string(&result).expect("ToolResult is JSON")
         };
+        self.end_tool(status, io);
         self.history(key).push(output(&id, result));
         self.save(Status::Working, io)?;
         Ok(())

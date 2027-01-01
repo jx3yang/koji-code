@@ -82,6 +82,16 @@ The one-turn bridge advertises `"steering":true` in `started` when `KOJI_NIGHTWI
 - A single bounded reader feeds the owner thread even while the model streams. Steering preempts the pending model round. During Bash the command result is recorded first. Only after saving the correction does Koji emit `{"type":"steered","id":"t1"}`. Repeat IDs in a turn are ignored. The ack confirms persistence, not completion. If `result` wins the race, retain unacknowledged follow-ups for the next turn. A broken pipe after persistence is ambiguous; reconcile rather than automatically replaying side effects.
 - Approval still requires a separate plain `yes` or `no` line. If a correction crosses an approval, the supervisor must still answer the approval. Koji consumes its reply, skips the stale action and applies the correction. No message grants access or upgrades the sandbox.
 
+### Nightwire activity and transcript records
+
+Set both `KOJI_NIGHTWIRE_EVENTS=1` and `KOJI_NIGHTWIRE_ACTIVITY=1` in the trusted supervisor. Only when `started.activity` is true does the bridge send these additional JSON lines. Existing clients keep their original protocol.
+
+- `progress` contains `text`, a fixed label such as `Thinking` or `Waiting for approval`. It is transient.
+- `tool_start` and `tool_end` have the same generated string `id`, `name` (`bash`, `agent`, `zerg` or `cook`), safe `summary`, `status`, integer `duration_ms` and `history_index`. The index is the number of main history items at start, including the proposed call if present. Nested worker calls can share an index. The duration is wall time since proposal, including approval. `running` becomes `completed`, `denied`, `failed` or `interrupted`. Completion describes execution, not verification of a model's claims.
+- The v1 session file contains an optional top-level `tool_records` array in start order. Each entry is the same record without `type`, updated in place before live events are emitted. On recovery, unfinished records become interrupted. Treat a `running` record in an inactive transcript as unresolved, not permission to retry. The array is separate from model history, tool inputs and token accounting.
+
+Labels are fixed categories, not descriptions generated from task text. Never use them to grant access. Existing wire approvals and private conversation history still carry sensitive command information; do not render those as public progress or log raw frames.
+
 ## Delegation and explicit modes
 
 Main requests advertise four strict schemas by default. Each takes a nonempty command or task string. Agent also requires a tier. Dispatch by function name only. Reject legacy `koji:` prefixes rather than interpreting them as shell commands. Neither ordinary messages nor tool outputs dispatch work. `--no-auto` and child requests advertise only Bash and reject attempted delegation. Explicit modes remain available. `--ask` gates each model-initiated delegation and each Bash command separately.

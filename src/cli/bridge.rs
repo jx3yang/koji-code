@@ -2,7 +2,10 @@
 //! interprets messages, writes stdout, accepts proposals and saves checkpoints.
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use koji_code::{Preview, Report, RequestSpec, Response, Runner, Transport, session::valid_id};
+use koji_code::{
+    Preview, Report, RequestSpec, Response, Runner, Transport,
+    session::{ToolRecord, ToolStatus, valid_id},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -359,12 +362,44 @@ struct Conversation<'a> {
     model: &'a str,
     pending: Option<String>,
     events: bool,
+    // Only emit lifecycle records after their checkpoint is durable.
+    activity: Option<Vec<Value>>,
     corrections: Option<Corrections>,
     draft: String,
     last: Option<Instant>,
 }
 
+impl Conversation<'_> {
+    fn progress(&self, text: &'static str) {
+        if self.activity.is_some() {
+            let _ = self.pipe.send(json!({"type":"progress", "text":text}));
+        }
+    }
+}
+
 impl AgentIo for Conversation<'_> {
+    fn record_tools(&self) -> bool {
+        self.activity.is_some()
+    }
+    fn tool_record(&mut self, record: &ToolRecord) {
+        if let Some(events) = &mut self.activity {
+            let mut frame = json!(record);
+            frame["type"] = if record.status == ToolStatus::Running {
+                "tool_start"
+            } else {
+                "tool_end"
+            }
+            .into();
+            events.push(frame);
+        }
+    }
+    fn thinking(&mut self, _: usize, active: usize, _: Option<usize>) {
+        self.progress(if active > 1 {
+            "Waiting for parallel workers"
+        } else {
+            "Thinking"
+        });
+    }
     fn streaming(&self) -> bool {
         self.events
     }
@@ -400,6 +435,11 @@ impl AgentIo for Conversation<'_> {
     }
     fn checkpoint(&mut self, state: &Checkpoint) -> Result<()> {
         self.session.save(state, self.key)?;
+        if let Some(events) = &mut self.activity {
+            for frame in events.drain(..) {
+                self.pipe.send(frame)?;
+            }
+        }
         // Agent::steer saves the updated history before restarting. Never
         // acknowledge at receipt or on the pre-steering command checkpoint.
         if let Some(corrections) = &mut self.corrections {
@@ -449,6 +489,9 @@ impl AgentIo for Conversation<'_> {
             }
             _ => proposal.mode().map(|m| m.to_string()),
         };
+        if manual {
+            self.progress("Waiting for approval");
+        }
         self.pipe.send(
             json!({"type":"approval", "command":proposal.value(), "mode":mode, "strict":manual}),
         )?;
@@ -460,7 +503,11 @@ impl AgentIo for Conversation<'_> {
             if matches!(line.as_str(), "yes" | "no") {
                 // A correction crossed this approval. Consume its reply so
                 // it cannot authorize a future command, but skip the stale one.
-                return Ok(line == "yes" && corrections.queued.is_empty());
+                let allowed = line == "yes" && corrections.queued.is_empty();
+                if manual && allowed && mode.is_none() {
+                    self.progress("Running shell command");
+                }
+                return Ok(allowed);
             }
             corrections.receive(&line)?;
         }
@@ -472,6 +519,7 @@ fn serve(
     opts: Options,
     path: &OsStr,
     events: bool,
+    activity: bool,
     setup: impl FnOnce(Selection) -> Turn<(Session, Secret, Arc<dyn Transport>)>,
 ) -> Turn<()> {
     let req = Request::parse(&pipe.line().map_err(|_| "request")?)?;
@@ -526,6 +574,10 @@ fn serve(
     agent.config.max_turns = opts.max_turns;
     let mut started = json!({"type":"started", "session":session.id()});
     // Legacy PowerShell brokers exchange untagged JSON tool replies.
+    let activity = events && activity;
+    if activity {
+        started["activity"] = true.into();
+    }
     let steering = events && !req.windows_access;
     if steering {
         started["steering"] = true.into();
@@ -542,6 +594,7 @@ fn serve(
         model: &client.model,
         pending: None,
         events,
+        activity: activity.then(Vec::new),
         corrections: steering.then(Corrections::default),
         draft: String::new(),
         last: None,
@@ -583,6 +636,7 @@ pub(super) fn run(opts: Options) -> u8 {
         opts,
         &env::var_os("PATH").unwrap_or_default(),
         env::var("KOJI_NIGHTWIRE_EVENTS").as_deref() == Ok("1"),
+        env::var("KOJI_NIGHTWIRE_ACTIVITY").as_deref() == Ok("1"),
         |selection| {
             let key = credentials::load_key().map_err(|_| "auth")?;
             let cwd = env::current_dir().map_err(|_| "session")?;
@@ -665,6 +719,7 @@ mod tests {
             model: DEFAULT_MODEL,
             pending: None,
             events: true,
+            activity: None,
             corrections: Some(Corrections::default()),
             draft: String::new(),
             last: None,
@@ -731,28 +786,158 @@ mod tests {
                 })
             }
         }
-        let dir = tempfile::tempdir().unwrap();
-        let (sender, input) = mpsc::sync_channel(2);
-        sender.send(Ok(payload().to_string())).unwrap();
-        let pipe = Rc::new(Pipe {
-            input,
-            output: RefCell::new(Vec::new()),
-        });
-        let (tx, rx) = mpsc::channel();
-        serve(
-            pipe.clone(),
-            Options::default(),
-            dir.path().as_os_str(),
-            true,
-            |selection| {
-                let session = Session::open_in(dir.path(), dir.path(), selection).unwrap();
-                Ok((session, key(), Arc::new(Gated(sender, tx))))
-            },
-        )
-        .unwrap();
-        assert!(rx.recv_timeout(Duration::from_secs(1)).unwrap());
-        let events = String::from_utf8(pipe.output.take()).unwrap();
-        assert!(events.find("steered").unwrap() < events.find("revised").unwrap());
+        for explicit in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (sender, input) = mpsc::sync_channel(2);
+            let mut request = payload();
+            if explicit {
+                request["prompt"] = "!agent inspect".into();
+            }
+            sender.send(Ok(request.to_string())).unwrap();
+            let pipe = Rc::new(Pipe {
+                input,
+                output: RefCell::new(Vec::new()),
+            });
+            let (tx, rx) = mpsc::channel();
+            serve(
+                pipe.clone(),
+                Options::default(),
+                dir.path().as_os_str(),
+                true,
+                explicit,
+                |selection| {
+                    let session = Session::open_in(dir.path(), dir.path(), selection).unwrap();
+                    Ok((session, key(), Arc::new(Gated(sender, tx))))
+                },
+            )
+            .unwrap();
+            assert!(rx.recv_timeout(Duration::from_secs(1)).unwrap());
+            let events = String::from_utf8(pipe.output.take()).unwrap();
+            assert!(events.find("steered").unwrap() < events.find("revised").unwrap());
+            if explicit {
+                let frames: Vec<Value> = events
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                let end = frames.iter().find(|v| v["type"] == "tool_end").unwrap();
+                assert_eq!(end["name"], "agent");
+                assert_eq!(end["status"], "interrupted");
+                let session = Session::open_in(dir.path(), dir.path(), Selection::Latest).unwrap();
+                assert_eq!(
+                    session.restore().unwrap().tool_records[0].status,
+                    ToolStatus::Interrupted
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn activity_is_opt_in_and_does_not_echo_commands_or_output() {
+        let root = tempfile::tempdir().unwrap();
+        let api = Arc::new(Fake::default());
+        for enabled in [false, true] {
+            api.reply(vec![bash("printf private_marker; exit 3")]);
+            api.reply(vec![message("done")]);
+            let events = api.exchange_activity(root.path(), &payload(), enabled, true);
+            assert_eq!(events[0].get("activity").is_some(), enabled);
+            let activity: Vec<_> = events
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e["type"].as_str(),
+                        Some("progress" | "tool_start" | "tool_end")
+                    )
+                })
+                .collect();
+            if !enabled {
+                assert!(activity.is_empty());
+                continue;
+            }
+            assert!(!json!(activity).to_string().contains("private_marker"));
+            assert!(activity.iter().any(|e| e["type"] == "progress"));
+            let tools: Vec<_> = activity
+                .into_iter()
+                .filter(|e| e["type"] != "progress")
+                .collect();
+            assert_eq!(tools.len(), 2);
+            assert_eq!(tools[0]["type"], "tool_start");
+            assert_eq!(tools[0]["status"], "running");
+            assert_eq!(tools[1]["type"], "tool_end");
+            assert_eq!(tools[1]["status"], "failed");
+            assert_eq!(tools[0]["id"], tools[1]["id"]);
+            assert_eq!(tools[0]["history_index"], 2);
+            let session = Session::open_in(
+                root.path(),
+                root.path(),
+                Selection::Id(events[0]["session"].as_str().unwrap().to_owned()),
+            )
+            .unwrap();
+            let mut expected = tools[1].clone();
+            expected.as_object_mut().unwrap().remove("type");
+            assert_eq!(
+                json!(session.restore().unwrap())["tool_records"],
+                json!([expected])
+            );
+        }
+    }
+
+    #[test]
+    fn nested_activity_pairs_ids_and_retains_prior_turns_without_replaying_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let api = Arc::new(Fake::default());
+        api.reply(vec![call(
+            "agent",
+            json!({"task":"private task", "tier":"tiny"}),
+        )]);
+        api.reply(vec![bash("pwd")]);
+        api.reply(vec![message("worker report")]);
+        api.reply(vec![message("done")]);
+        let mut req = payload();
+        let events = api.exchange_activity(root.path(), &req, true, true);
+        let tools: Vec<_> = events
+            .iter()
+            .filter(|e| e["type"] == "tool_start" || e["type"] == "tool_end")
+            .collect();
+        assert_eq!(tools.len(), 4);
+        assert_eq!(tools[0]["name"], "agent");
+        assert_eq!(tools[1]["summary"], "Inspecting workspace");
+        assert_ne!(tools[0]["id"], tools[1]["id"]);
+        for (start, end) in [(0, 3), (1, 2)] {
+            assert_eq!(tools[start]["id"], tools[end]["id"]);
+            assert_eq!(tools[end]["status"], "completed");
+            assert!(tools[end]["duration_ms"].is_u64());
+        }
+        req["session"] = events[0]["session"].clone();
+        api.reply(vec![bash("cat private-path")]);
+        api.reply(vec![message("denied")]);
+        let second = api.exchange_activity(root.path(), &req, true, false);
+        let end = second.iter().find(|e| e["type"] == "tool_end").unwrap();
+        assert_eq!(end["status"], "denied");
+        assert_eq!(end["summary"], "Reading files");
+        let session = Session::open_in(root.path(), root.path(), Selection::Latest).unwrap();
+        let records = session.restore().unwrap().tool_records;
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[2].status, ToolStatus::Denied);
+        assert!(!json!(records).to_string().contains("private"));
+        assert!(
+            !json!(api.requests.lock().unwrap().last().unwrap().history)
+                .to_string()
+                .contains(&records[0].id)
+        );
+    }
+
+    #[test]
+    fn explicit_mode_failure_closes_activity_without_revealing_model_errors() {
+        let root = tempfile::tempdir().unwrap();
+        let api = Arc::new(Fake::default());
+        let mut req = payload();
+        req["prompt"] = "!cook private task".into();
+        let events = api.exchange_activity(root.path(), &req, true, true);
+        let end = events.iter().find(|e| e["type"] == "tool_end").unwrap();
+        assert_eq!(end["name"], "cook");
+        assert_eq!(end["status"], "failed");
+        assert_eq!(events.last().unwrap()["type"], "error");
+        assert!(!json!(events).to_string().contains("private"));
     }
 
     #[test]
@@ -858,6 +1043,55 @@ mod tests {
         fn reply(&self, output: Vec<Value>) {
             self.replies.lock().unwrap().push_back(output);
         }
+        // Supply a reply only when the bridge actually asks for approval.
+        fn exchange_activity(
+            self: &Arc<Self>,
+            dir: &Path,
+            req: &Value,
+            activity: bool,
+            allow: bool,
+        ) -> Vec<Value> {
+            struct Host {
+                allow: bool,
+                replies: RefCell<VecDeque<String>>,
+                events: RefCell<Vec<Value>>,
+            }
+            impl Wire for Host {
+                fn send(&self, event: Value) -> io::Result<()> {
+                    if event["type"] == "approval" {
+                        self.replies
+                            .borrow_mut()
+                            .push_back(if self.allow { "yes" } else { "no" }.to_owned());
+                    }
+                    self.events.borrow_mut().push(event);
+                    Ok(())
+                }
+                fn line(&self) -> io::Result<String> {
+                    Ok(self.replies.borrow_mut().pop_front().unwrap())
+                }
+                fn poll(&self) -> io::Result<Option<String>> {
+                    Ok(None)
+                }
+            }
+            let host = Rc::new(Host {
+                allow,
+                replies: RefCell::new(VecDeque::from([req.to_string()])),
+                events: RefCell::default(),
+            });
+            let result = serve(
+                host.clone(),
+                Options::default(),
+                dir.as_os_str(),
+                true,
+                activity,
+                |selection| {
+                    let session = Session::open_in(dir, dir, selection).map_err(|_| "session")?;
+                    Ok((session, key(), self.clone()))
+                },
+            );
+            finish(host.as_ref(), result);
+            host.events.take()
+        }
         fn exchange(self: &Arc<Self>, dir: &Path, req: &Value, replies: &str) -> Vec<Value> {
             self.exchange_with(dir, req, replies, false)
         }
@@ -879,6 +1113,7 @@ mod tests {
                 Options::default(),
                 dir.as_os_str(),
                 enhanced,
+                false,
                 |selection| {
                     let session = Session::open_in(dir, dir, selection).map_err(|_| "session")?;
                     Ok((session, key(), self.clone()))

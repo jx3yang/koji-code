@@ -5,7 +5,7 @@ use crate::{
     agent::{Agent, AgentIo, Job, Run, Stop, prompt_text},
     api::{DEFAULT_MODEL, strict_json},
     prompts::{COOK, PLAN, TIER_GUIDE},
-    session::Step,
+    session::{Step, ToolStatus},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -172,6 +172,7 @@ impl Agent {
                 ]);
                 io.emit(&report);
             }
+            self.end_tool(ToolStatus::Completed, io);
             self.state.workflow = None;
             self.save(Status::Complete, io)?;
         }
