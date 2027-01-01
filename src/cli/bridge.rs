@@ -378,6 +378,9 @@ impl Conversation<'_> {
 }
 
 impl AgentIo for Conversation<'_> {
+    fn context_compacted(&mut self) {
+        self.progress("Context compacted");
+    }
     fn record_tools(&self) -> bool {
         self.activity.is_some()
     }
@@ -448,6 +451,11 @@ impl AgentIo for Conversation<'_> {
             }
         }
         Ok(())
+    }
+    fn pending_steer_ids(&self) -> &[String] {
+        self.corrections
+            .as_ref()
+            .map_or(&[], |c| c.awaiting_save.as_slice())
     }
     fn steer(&mut self) -> Steering {
         let Some(corrections) = &mut self.corrections else {
@@ -583,6 +591,10 @@ fn serve(
         started["steering"] = true.into();
     }
     if events {
+        if let Some(limits) = koji_code::api::context_limits(&chat.model) {
+            started["context_window"] = limits.context_window.into();
+            started["compact_at"] = limits.compact_at.into();
+        }
         started["model"] = json!(chat.model);
         started["effort"] = json!(chat.effort.map(|e| e.as_str()));
     }
@@ -699,7 +711,13 @@ mod tests {
         );
         assert_eq!(history[2], json!({"role":"user","content":"yes"}));
         let session = Session::open_in(root.path(), root.path(), Selection::Latest).unwrap();
-        assert!(session.restore().unwrap().history.starts_with(history));
+        let saved = session.restore().unwrap();
+        assert!(saved.history.starts_with(history));
+        let meta = &json!(saved)["history_meta"];
+        assert_eq!(meta[1]["input_id"], "a");
+        assert_eq!(meta[2]["input_id"], "b");
+        assert_eq!(meta[3]["history_index"], 3);
+        assert!(meta[3].get("input_id").is_none());
     }
 
     #[test]
@@ -866,6 +884,8 @@ mod tests {
             assert_eq!(tools[1]["status"], "failed");
             assert_eq!(tools[0]["id"], tools[1]["id"]);
             assert_eq!(tools[0]["history_index"], 2);
+            assert!(tools[0]["unix_ms"].as_u64().unwrap() > 0);
+            assert_eq!(tools[0]["unix_ms"], tools[1]["unix_ms"]);
             let session = Session::open_in(
                 root.path(),
                 root.path(),
@@ -941,12 +961,56 @@ mod tests {
     }
 
     #[test]
+    fn compaction_replay_and_metadata_survive_bridge_resume() {
+        let root = tempfile::tempdir().unwrap();
+        let api = Arc::new(Fake::default());
+        let marker = json!({"type":"compaction","encrypted_content":"opaque"});
+        api.reply(vec![marker.clone(), message("answer")]);
+        let mut req = payload();
+        let events = api.exchange_activity(root.path(), &req, true, true);
+        assert!(
+            events
+                .iter()
+                .any(|e| e["type"] == "progress" && e["text"] == "Context compacted")
+        );
+        assert!(!json!(events).to_string().contains("opaque"));
+        let session = Session::open_in(root.path(), root.path(), Selection::Latest).unwrap();
+        let first = json!(session.restore().unwrap());
+        let meta = first["history_meta"].as_array().unwrap();
+        assert_eq!(meta.len(), 3);
+        for (index, row) in meta.iter().enumerate() {
+            assert_eq!(row["history_index"], index);
+            assert!(valid_id(row["id"].as_str().unwrap()));
+            assert!(row["unix_ms"].as_u64().unwrap() > 0);
+        }
+        assert_ne!(meta[0]["id"], meta[1]["id"]);
+        req["session"] = session.id().into();
+        req["prompt"] = "again".into();
+        api.reply(vec![message("done")]);
+        api.exchange_activity(root.path(), &req, true, true);
+        let saved = json!(session.restore().unwrap());
+        assert_eq!(saved["history_meta"].as_array().unwrap().len(), 5);
+        assert!(saved["history_meta"].as_array().unwrap().starts_with(meta));
+        let requests = api.requests.lock().unwrap();
+        assert_eq!(
+            requests[1].history,
+            [
+                marker,
+                message("answer"),
+                json!({"role":"user","content":"again"})
+            ]
+        );
+    }
+
+    #[test]
     fn negotiated_chat_defaults_streaming_and_timings() {
         let root = tempfile::tempdir().unwrap();
         let api = Arc::new(Fake::default());
         api.reply(vec![message("final")]);
         let events = api.exchange_with(root.path(), &payload(), "", true);
         assert_eq!(events[0]["effort"], "medium");
+        assert_eq!(events[0]["context_window"], 1_050_000);
+        assert_eq!(events[0]["compact_at"], 250_000);
         assert_eq!(events[1], json!({"type":"preview","text":"draft"}));
         assert_eq!(events[2]["kind"], "api");
         assert!(events[2]["ms"].is_u64());
@@ -962,6 +1026,8 @@ mod tests {
         req["effort"] = json!("high");
         let events = api.exchange_with(root.path(), &req, "", true);
         assert_eq!(events[0]["model"], "workspace-model");
+        assert!(events[0].get("compact_at").is_none());
+        assert!(events[0].get("context_window").is_none());
         assert_eq!(events[0]["effort"], "high");
         assert!(!api.requests.lock().unwrap()[1].stream);
         assert!(!events.iter().any(|e| e["type"] == "preview"));

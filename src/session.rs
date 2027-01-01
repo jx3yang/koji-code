@@ -66,6 +66,8 @@ pub struct ToolRecord {
     pub summary: String,
     pub status: ToolStatus,
     pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unix_ms: Option<u64>,
     pub history_index: usize,
 }
 
@@ -102,9 +104,30 @@ impl ToolRecord {
             summary: summary.into(),
             status: ToolStatus::Running,
             duration_ms: 0,
+            unix_ms: unix_ms(),
             history_index,
         })
     }
+}
+
+fn unix_ms() -> Option<u64> {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()?
+        .as_millis()
+        .try_into()
+        .ok()
+}
+
+/// Sparse sidecar for the unabridged main transcript, never model input.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryMeta {
+    pub history_index: usize,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unix_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -117,6 +140,8 @@ pub struct Checkpoint {
     pub workflow: Option<Workflow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_records: Vec<ToolRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history_meta: Vec<HistoryMeta>,
 }
 impl Default for Checkpoint {
     fn default() -> Self {
@@ -127,6 +152,7 @@ impl Default for Checkpoint {
             usage: Usage::default(),
             workflow: None,
             tool_records: vec![],
+            history_meta: vec![],
         }
     }
 }
@@ -136,6 +162,41 @@ fn invalid() -> Error {
 }
 
 impl Checkpoint {
+    /// Only index new rows. A legacy session has no reliable creation times.
+    pub(crate) fn index_history(&mut self, from: usize, steering_ids: &[String]) -> Result<()> {
+        let steer_start = self
+            .history
+            .len()
+            .checked_sub(steering_ids.len())
+            .ok_or_else(invalid)?;
+        if steer_start < from {
+            return Err(invalid());
+        }
+        for (history_index, item) in self.history.iter().enumerate().skip(from) {
+            if !matches!(item["role"].as_str(), Some("user" | "assistant"))
+                && item["type"] != "message"
+                && !crate::api::is_compaction(item)
+            {
+                continue;
+            }
+            let input_id = if history_index >= steer_start {
+                if item["role"] != "user" {
+                    return Err(invalid());
+                }
+                Some(steering_ids[history_index - steer_start].clone())
+            } else {
+                None
+            };
+            self.history_meta.push(HistoryMeta {
+                history_index,
+                id: new_id()?,
+                unix_ms: unix_ms(),
+                input_id,
+            });
+        }
+        Ok(())
+    }
+
     fn recover(&mut self) -> Result<()> {
         // This process does not own calls from a previous bridge turn.
         for record in &mut self.tool_records {

@@ -43,6 +43,7 @@ fn python_parity() {
         },
         workflow: Some(Workflow::new(Mode::Agent, json!("Synthetic worker"))),
         tool_records: vec![],
+        history_meta: vec![],
     };
     session.save(&checkpoint, &key).unwrap();
 
@@ -86,11 +87,16 @@ fn python_parity() {
                 ..Default::default()
             })
             .unwrap();
-        let expected = reference["requests"]
+        let mut expected = reference["requests"]
             .as_object_mut()
             .unwrap()
             .remove(name)
             .unwrap();
+        // Intentional difference from the frozen pre-compaction Python CLI.
+        if expected["model"] == "gpt-6.3-astra" {
+            expected["context_management"] =
+                json!([{"type":"compaction","compact_threshold":250_000}]);
+        }
         assert_eq!(
             serde_json::from_slice::<Value>(&body).unwrap(),
             expected,

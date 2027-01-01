@@ -32,6 +32,8 @@ Give the result first, then the evidence and caveats needed to use it. Completen
 
 At request time, prepend Koji’s instructions as a single developer message rather than using top-level `instructions`. This makes the policy eligible for [prefix caching](https://developers.openai.com/api/docs/guides/prompt-caching/) on Astra. Cache hits still depend on prefix length and availability. Do not add the policy to saved history or promote user, repository or tool content to developer instructions.
 
+For [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and its dated snapshots, set `context_management` to `[{"type":"compaction","compact_threshold":250000}]`. The server measures active tokens independently per request. Never infer a boundary from usage counters. The last valid encrypted `compaction` item from an accepted response starts the next replay, including later updates and tool results. Do not split a function call from its output. Keep the developer prefix and tool schemas. Never prune checkpoints. Shell-output trimming (128 KiB cumulative, newest eight results protected) still operates within this replay. This does not preflight an oversized prompt or guarantee a request fits the model window.
+
 Use `store: false` and replay the required response items, including encrypted reasoning when returned. This keeps conversation state under client control. Each follow-up sends input again, so long runs can still grow expensive. Output limits bound individual results. They do not cap the whole conversation.
 
 ## Example workflow
@@ -83,6 +85,10 @@ The one-turn bridge advertises `"steering":true` in `started` when `KOJI_NIGHTWI
 - Approval still requires a separate plain `yes` or `no` line. If a correction crosses an approval, the supervisor must still answer the approval. Koji consumes its reply, skips the stale action and applies the correction. No message grants access or upgrades the sandbox.
 
 ### Nightwire activity and transcript records
+
+With `KOJI_NIGHTWIRE_EVENTS=1`, Astra `started` frames include `context_window: 1050000` and `compact_at: 250000`. Models without a verified policy omit those fields. The existing progress channel signals compaction when activity is enabled. Show a marker for `history[i].type == "compaction"`, never the encrypted payload.
+
+New v1 checkpoints add a sparse top-level `history_meta` array. Match `history_index` to the zero-based full main history, not a filtered transcript or a replay. Each new user, assistant or compaction row gets a stable generated `id` and `unix_ms` (epoch milliseconds at indexing). Steered user rows additionally store `input_id`, the unprefixed wire ID used in `steered`. Tool records carry an optional start `unix_ms`. Old entries remain undated. Neither sidecar is model input.
 
 Set both `KOJI_NIGHTWIRE_EVENTS=1` and `KOJI_NIGHTWIRE_ACTIVITY=1` in the trusted supervisor. Only when `started.activity` is true does the bridge send these additional JSON lines. Existing clients keep their original protocol.
 

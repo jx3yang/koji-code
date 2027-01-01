@@ -33,7 +33,7 @@
 use crate::{
     Cancellation, Content, Error, History, Mode, Preview, RequestSpec, Response, Result, Runner,
     Status, Tier, ToolResult, Transport,
-    api::{REQUEST_DEADLINE, strict_json},
+    api::{REQUEST_DEADLINE, is_compaction, strict_json},
     prompts::request_config,
     session::{Checkpoint, ToolRecord, ToolStatus, Workflow},
 };
@@ -137,6 +137,9 @@ pub trait AgentIo {
     }
     fn emit(&mut self, _text: &str) {}
     fn info(&mut self, _text: &str) {}
+    fn context_compacted(&mut self) {
+        self.info("Context compacted. Full transcript retained locally.");
+    }
     /// Opt in to sanitized activity metadata, separate from model history.
     fn record_tools(&self) -> bool {
         false
@@ -151,6 +154,10 @@ pub trait AgentIo {
     }
     fn preview(&mut self, _delta: &str) {}
     fn end_preview(&mut self) {}
+    /// Ordered transport IDs for the user messages awaiting this checkpoint.
+    fn pending_steer_ids(&self) -> &[String] {
+        &[]
+    }
     /// Non-blocking drain. Polled at most 50 ms apart while awaiting a response,
     /// and at action boundaries. A running command completes before steering.
     fn steer(&mut self) -> Steering {
@@ -169,6 +176,7 @@ pub struct Agent {
     pub remaining: Option<usize>,
     // A delegation may contain a shell call, but acceptance is serialized.
     active_tools: Vec<(usize, Instant)>,
+    indexed_through: usize,
 }
 
 // Distinguish model failures from identically typed errors raised by a callback
@@ -287,12 +295,14 @@ impl Agent {
             cancel: Cancellation::new(),
             remaining: None,
             active_tools: Vec::new(),
+            indexed_through: 0,
         }
     }
 
     /// Start a chat turn. Content can be a string or Responses input parts.
     pub fn ask(&mut self, prompt: impl Into<Content>, io: &mut dyn AgentIo) -> Result<String> {
         self.ensure_idle()?;
+        self.indexed_through = self.state.history.len();
         self.state.history.push(user(prompt.into()));
         self.drive(io)
     }
@@ -305,6 +315,7 @@ impl Agent {
         io: &mut dyn AgentIo,
     ) -> Result<String> {
         self.ensure_idle()?;
+        self.indexed_through = self.state.history.len();
         self.begin_tool(Some(mode), "", io)?;
         let mut flow = Workflow::new(mode, task.into());
         if mode == Mode::Agent {
@@ -324,6 +335,7 @@ impl Agent {
     /// Resume pending work before continuing the parent. Never replay the last
     /// command: Session::restore already reconciles proposed/executing checkpoints.
     pub fn resume(&mut self, io: &mut dyn AgentIo) -> Result<String> {
+        self.indexed_through = self.state.history.len();
         if self.state.workflow.is_none() {
             let last = self
                 .state
@@ -403,8 +415,12 @@ impl Agent {
     pub(crate) fn save(&mut self, status: Status, io: &mut dyn AgentIo) -> Result<()> {
         self.state.status = status;
         // A failed checkpoint must never be retried by error cleanup.
-        io.checkpoint(&self.state)
-            .inspect_err(|_| self.active_tools.clear())
+        self.state
+            .index_history(self.indexed_through, io.pending_steer_ids())
+            .and_then(|_| io.checkpoint(&self.state))
+            .inspect_err(|_| self.active_tools.clear())?;
+        self.indexed_through = self.state.history.len();
+        Ok(())
     }
     fn begin_tool(
         &mut self,
@@ -502,15 +518,29 @@ pub(crate) fn prompt_text(content: &Content) -> String {
         .join("\n")
 }
 
-// Only compact the outgoing snapshot. Preserve call/result pairs, all user
-// messages and at least the eight newest results, even for a single long turn.
+// Only compact the outgoing snapshot. An accepted encrypted compaction item
+// replaces the earlier prefix. Keep its suffix in order, including configuration
+// updates, and apply the existing shell-output limits within that window.
 fn replay(history: &History) -> (History, usize) {
     let mut recent = 0;
     let mut bytes = 0;
     let mut saved = 0;
     let mut items = Vec::with_capacity(history.len());
+    let mut unmatched_result = false;
     for item in history.iter().rev() {
-        if item["type"] == "function_call_output"
+        // There is at most one pending call in each Koji history. If a
+        // marker splits a pair, replay past it rather than orphan the result.
+        let kind = item["type"].as_str();
+        match kind {
+            Some("function_call_output") => unmatched_result = true,
+            Some("function_call") => unmatched_result = false,
+            Some("compaction") if !unmatched_result && is_compaction(item) => {
+                items.push(item.clone());
+                break;
+            }
+            _ => (),
+        }
+        if kind == Some("function_call_output")
             && let Some(raw) = item["output"].as_str()
         {
             recent += 1;
@@ -740,6 +770,9 @@ impl Agent {
         io: &mut dyn AgentIo,
     ) -> Run<()> {
         let (spoken, call) = inspect(&response.output).map_err(Stop::Model)?;
+        if response.output.iter().any(is_compaction) {
+            io.context_compacted();
+        }
         let key = job.key.as_deref();
         if let Some(key) = key {
             self.flow_mut().active = Some(key.to_owned());

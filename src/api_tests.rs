@@ -16,6 +16,29 @@ fn request(stream: bool) -> RequestSpec {
 }
 
 #[test]
+fn token_compaction_is_enabled_for_astra_only_and_never_for_basalt() {
+    for stream in [false, true] {
+        let mut req = request(stream);
+        for model in [DEFAULT_MODEL, "gpt-6.3-astra-2026-12-01"] {
+            req.model = Some(model.into());
+            let data = strict_json(&client().body(req.clone()).unwrap()).unwrap();
+            assert_eq!(
+                data["context_management"],
+                json!([{"type":"compaction","compact_threshold":250_000}])
+            );
+            assert_eq!(data["store"], false);
+            let local = strict_json(&Responses::basalt().body(req.clone()).unwrap()).unwrap();
+            assert!(local.get("context_management").is_none());
+        }
+        for model in ["gpt-5-nano", "gpt-5-mini", "unknown"] {
+            req.model = Some(model.into());
+            let data = strict_json(&client().body(req.clone()).unwrap()).unwrap();
+            assert!(data.get("context_management").is_none());
+        }
+    }
+}
+
+#[test]
 fn request_prefix_and_replay() {
     let response = json!({"status":"completed","output":[{"type":"reasoning","encrypted_content":"opaque"},{"type":"message","phase":"final_answer","content":[],"extra":{"x":null}}],"usage":{"input_tokens":12}});
     let decoded = decode_response(response.to_string().as_bytes()).unwrap();
@@ -31,7 +54,7 @@ fn request_prefix_and_replay() {
     let body = strict_json(&client().body(req.clone()).unwrap()).unwrap();
     assert_eq!(
         body,
-        json!({"model":DEFAULT_MODEL,"text":{"verbosity":"low"},"input":[{"role":"developer","content":"policy"},req.history[0],response["output"][0],response["output"][1]],"tools":req.tools,"parallel_tool_calls":false,"store":false,"include":["reasoning.encrypted_content"],"stream":false})
+        json!({"model":DEFAULT_MODEL,"text":{"verbosity":"low"},"input":[{"role":"developer","content":"policy"},req.history[0],response["output"][0],response["output"][1]],"tools":req.tools,"parallel_tool_calls":false,"store":false,"context_management":[{"type":"compaction","compact_threshold":250_000}],"include":["reasoning.encrypted_content"],"stream":false})
     );
     req.effort = Some(crate::Effort::High);
     req.model = Some("override".into());
@@ -105,6 +128,8 @@ fn reject_ambiguous_or_incomplete() {
         json!(1),
         json!({"type":""}),
         json!({"type":"bad name"}),
+        json!({"type":"compaction"}),
+        json!({"type":"compaction","encrypted_content":" "}),
         json!({"type":"x","status":null}),
         json!({"type":"x","status":"failed"}),
     ] {
@@ -208,6 +233,24 @@ async fn http_json_and_redacted_failures() {
             .unwrap_err();
         assert!(err.to_string().contains(&status.to_string()));
         assert!(!err.to_string().contains("private-body"));
+    }
+}
+
+#[tokio::test]
+async fn token_compaction_keeps_only_completed_opaque_items_for_stream_and_json() {
+    let marker = json!({"type":"compaction","id":"cmp_fixture","encrypted_content":"opaque"});
+    let completed = json!({"status":"completed", "output":[marker, {"type":"message", "role":"assistant", "content":[{"type":"output_text", "text":"done"}]}]});
+    let body = format!(
+        "data: {}\n\ndata: {}\n\n",
+        json!({"type":"response.output_item.added","item":{"type":"compaction","status":"in_progress"}}),
+        json!({"type":"response.completed", "response":completed})
+    );
+    for (stream, data) in [(false, completed.to_string()), (true, body)] {
+        let result = exchange(200, &data, stream, Cancellation::new(), None)
+            .await
+            .unwrap();
+        assert_eq!(result.output[0], marker);
+        assert_eq!(result.output.len(), 2);
     }
 }
 

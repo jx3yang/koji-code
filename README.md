@@ -203,6 +203,12 @@ Edit your prompt with the arrow keys and recall prompts with ↑ and ↓. Tab co
 
 **There is no request limit by default.** Each step can consume more API credits. Ctrl-C stops the process. Set an optional limit with `./koji-code --max-turns 20` or `./koji-code run --max-turns 20 "your task"`. Reaching that limit leaves the last command unexecuted. Interactive mode accepts `/continue` and single-task mode exits with code 2. A request limit is not a dollar cap.
 
+## Automatic context compaction
+
+GPT-6.3 Astra requests ask OpenAI to [compact the active context](https://developers.openai.com/api/docs/guides/compaction/) at **250,000 tokens**. This is not the cumulative `/usage` count, an output limit or a hard ceiling. The server measures the rendered context. Koji reports a compaction when a completed response returns an encrypted summary. Future requests replay that summary and subsequent items instead of the full earlier conversation. Keep exact details you rely on in project files; a summary can omit details.
+
+The full local session transcript stays intact across compaction and resume. Older, large Bash results are still shortened separately during replay. Basalt and other model families keep their existing behavior; Koji does not send them the Astra compaction setting.
+
 ## Resume
 
 Koji prints a **session ID** at startup and a ready-to-copy resume command when you exit a saved session. Type `/session` at the idle prompt to see the ID again. From the **same working directory**, run:

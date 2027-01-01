@@ -33,6 +33,61 @@ fn compact_replay_preserves_checkpoints_recent_results_and_ids() {
     assert!(history[2]["output"].as_str().unwrap().len() > 16_384);
 }
 
+#[test]
+fn token_compaction_resumes_from_latest_marker_without_losing_transcript() {
+    let first = json!({"type":"compaction","encrypted_content":"old"});
+    let current = json!({"type":"compaction","id":"cmp_2","encrypted_content":"opaque"});
+    let update = json!({"type":"configuration_update","reasoning":{"effort":"high"}});
+    let mut step = bash("inspect");
+    step.output.splice(0..0, [current.clone(), update.clone()]);
+    let (mut agent, mut ui, requests) = scripted(vec![step, answer("done")]);
+    // Usage is cumulative, NOT the active context or a cue to drop history.
+    agent.state.usage.input_tokens = 999_999;
+    agent.state.history = vec![
+        user("original".into()),
+        first.clone(),
+        message("prior answer"),
+    ];
+    agent.ask("next", &mut ui).unwrap();
+    let sent = requests.lock().unwrap();
+    assert_eq!(
+        sent[0].history,
+        [first, message("prior answer"), user("next".into())]
+    );
+    let history = &sent[1].history;
+    assert_eq!(history.len(), 4);
+    assert_eq!(history[0], current);
+    assert_eq!(history[1], update);
+    assert_eq!(history[2]["type"], "function_call");
+    assert_eq!(history[2]["call_id"], history[3]["call_id"]);
+    let saved = &ui.checkpoints.last().unwrap().history;
+    assert_eq!(saved[0], user("original".into()));
+    assert_eq!(saved.len(), 9);
+    // Old unindexed rows were restored, not created in this turn.
+    assert_eq!(
+        agent
+            .state
+            .history_meta
+            .iter()
+            .map(|m| m.history_index)
+            .collect::<Vec<_>>(),
+        [3, 4, 8]
+    );
+    assert_eq!(saved, &agent.state.history);
+    assert_eq!(replay(saved).0, saved[4..]);
+}
+
+#[test]
+fn token_compaction_does_not_split_a_pending_call_from_its_result() {
+    let history = vec![
+        user("check".into()),
+        bash("inspect").output.remove(0),
+        json!({"type":"compaction", "encrypted_content":"opaque"}),
+        output("bash-id", "ok".into()),
+    ];
+    assert_eq!(replay(&history).0, history);
+}
+
 fn response(items: Vec<Value>) -> Response {
     Response {
         output: items,

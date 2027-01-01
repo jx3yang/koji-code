@@ -21,6 +21,35 @@ use tokio::{
 use tokio_native_tls::{TlsConnector, TlsStream, native_tls};
 
 pub const DEFAULT_MODEL: &str = "gpt-6.3-astra";
+/// The server counts rendered context, not cumulative usage or JSON bytes.
+/// https://developers.openai.com/api/docs/models/gpt-6.3-astra
+pub struct ContextLimits {
+    pub context_window: u32,
+    pub compact_at: u32,
+}
+
+pub fn context_limits(model: &str) -> Option<ContextLimits> {
+    // Avoid sending unsupported parameters to custom models or Basalt.
+    if model != DEFAULT_MODEL {
+        let date = model.strip_prefix(DEFAULT_MODEL)?.strip_prefix('-')?;
+        if date.len() != 10
+            || !date.bytes().enumerate().all(|(i, byte)| {
+                if matches!(i, 4 | 7) {
+                    byte == b'-'
+                } else {
+                    byte.is_ascii_digit()
+                }
+            })
+        {
+            return None;
+        }
+    }
+    Some(ContextLimits {
+        context_window: 1_050_000,
+        compact_at: 250_000,
+    })
+}
+
 pub const REQUEST_DEADLINE: Duration = Duration::from_secs(180);
 pub const BASALT: &str = "127.0.0.1:18212";
 const HOST: &str = "api.openai.com";
@@ -67,6 +96,13 @@ struct Reasoning {
 }
 
 #[derive(Serialize)]
+struct Compaction {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    compact_threshold: u32,
+}
+
+#[derive(Serialize)]
 struct Body<'a> {
     model: &'a str,
     text: Text,
@@ -80,6 +116,8 @@ struct Body<'a> {
     tools: &'a [Value],
     parallel_tool_calls: bool,
     store: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_management: Option<[Compaction; 1]>,
     include: [&'static str; 1],
     stream: bool,
 }
@@ -110,15 +148,22 @@ impl Responses {
     }
 
     pub fn body(&self, req: RequestSpec) -> Result<Vec<u8>> {
+        let model = if self.key.is_none() {
+            "qwen4"
+        } else {
+            req.model
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&self.model)
+        };
         let data = Body {
-            model: if self.key.is_none() {
-                "qwen4"
-            } else {
-                req.model
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(&self.model)
-            },
+            model,
+            context_management: context_limits(model).map(|limits| {
+                [Compaction {
+                    kind: "compaction",
+                    compact_threshold: limits.compact_at,
+                }]
+            }),
             text: Text {
                 verbosity: req.verbosity.unwrap_or(crate::Verbosity::Low),
             },
@@ -392,6 +437,13 @@ pub(crate) fn valid_type(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
 }
 
+pub(crate) fn is_compaction(item: &Value) -> bool {
+    item["type"] == "compaction"
+        && item["encrypted_content"]
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty())
+}
+
 pub(crate) fn validate(mut data: Value) -> Result<Response> {
     if data["status"] != "completed"
         || !data["error"].is_null()
@@ -420,6 +472,9 @@ pub(crate) fn validate(mut data: Value) -> Result<Response> {
         return Err(Error::Api("Model server returned invalid output.".into()));
     };
     for item in &output {
+        if item["type"] == "compaction" && !is_compaction(item) {
+            return Err(Error::Api("Invalid context compaction item.".into()));
+        }
         if !item["type"].as_str().is_some_and(valid_type)
             || item.get("status").is_some_and(|s| s != "completed")
         {
