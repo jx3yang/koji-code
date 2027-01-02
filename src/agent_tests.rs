@@ -366,10 +366,9 @@ fn no_auto_and_legacy_are_matched_not_dispatched() {
     a.ask("agent", &mut io).unwrap();
     assert!(io.approvals.is_empty());
     assert!(
-        reqs.lock()
-            .unwrap()
-            .iter()
-            .all(|r| r.tools.len() == 1 && r.instructions == crate::prompts::INSTRUCTIONS)
+        reqs.lock().unwrap().iter().all(
+            |r| r.tools.len() == 1 && r.instructions == crate::prompts::request_config(false).0
+        )
     );
     assert_eq!(a.state.history[2]["call_id"], "outer");
     assert_eq!(a.state.history[4]["call_id"], "bash-id");

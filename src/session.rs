@@ -423,7 +423,11 @@ impl Session {
                 "Stopped before saving a session containing the configured API key.".into(),
             ));
         }
-        storage::write_private(&self.path, &payload)
+        storage::write_private(&self.path, &payload).inspect_err(|e| {
+            if let Error::Io(err) = e {
+                crate::diagnostics::io_failure("checkpoint.write", err);
+            }
+        })
     }
     /// Returns the original status for UI reporting. `ask` includes the unknown-
     /// outcome safety override; the CLI must also OR it with its requested policy.

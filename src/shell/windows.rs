@@ -9,34 +9,13 @@ use std::{
 use windows_sys::Win32::System::JobObjects::*;
 
 pub fn bash_path() -> Option<PathBuf> {
-    let mut roots = vec![
-        PathBuf::from(env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into()))
-            .join("Git"),
-    ];
-    if let Some(local) = env::var_os("LOCALAPPDATA") {
-        roots.push(PathBuf::from(local).join("Programs/Git"));
-    }
-    for dir in env::split_paths(&env::var_os("PATH").unwrap_or_default()) {
-        if dir.is_absolute()
-            && dir.join("git.exe").is_file()
-            && let Some(parent) = dir.parent()
-        {
-            roots.push(parent.to_owned());
-        }
-    }
-    roots
-        .into_iter()
-        .filter(|r| r.is_absolute())
-        .map(|r| r.join("usr/bin/bash.exe"))
-        .find(|p| p.is_file())
+    let exe = PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    (exe.is_absolute() && exe.is_file()).then_some(exe)
 }
 
-pub(super) fn configure(
-    cmd: &mut Command,
-    bash: &Path,
-    cwd: &Path,
-    command: &str,
-) -> io::Result<()> {
+pub(super) fn configure(cmd: &mut Command, _: &Path, _: &Path, _: &str) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
     super::inherit(
         cmd,
         &[
@@ -44,35 +23,31 @@ pub(super) fn configure(
             "TMP",
             "USERPROFILE",
             "LOCALAPPDATA",
+            "APPDATA",
             "PATHEXT",
             "COMSPEC",
+            "SystemRoot",
+            "SystemDrive",
+            "ProgramFiles",
+            "ProgramData",
+            "WINDIR",
         ],
     );
-    let root = bash
-        .ancestors()
-        .nth(3)
-        .ok_or_else(|| io::Error::other("Invalid Git for Windows installation."))?;
-    let paths = env::var_os("PATH").unwrap_or_default();
-    let mut path = root.join("usr/bin").into_os_string();
-    path.push(";");
-    path.push(root.join("bin"));
-    if !paths.is_empty() {
-        path.push(";");
-        path.push(paths);
-    }
-    cmd.env("PATH", path)
-        .env(
-            "SystemRoot",
-            env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()),
-        )
-        .env(
-            "HOME",
-            env::var_os("HOME")
-                .or_else(|| env::var_os("USERPROFILE"))
-                .unwrap_or_else(|| cwd.into()),
-        )
-        .stdin(Stdio::piped())
-        .arg(format!("read -r || exit 1\nexec </dev/null\n{command}"));
+    // No user script on argv. A missing or partial gate cannot execute.
+    cmd.creation_flags(0x08000000).stdin(Stdio::piped()).args([
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        r#"
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=$OutputEncoding=[Text.UTF8Encoding]::new($false)
+$payload=[Console]::In.ReadToEnd()
+if (!$payload.EndsWith('!')) { exit 125 }
+$source=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payload.TrimEnd('!')))
+. ([ScriptBlock]::Create($source + [Environment]::NewLine + 'if (!$?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }'))
+"#,
+    ]);
     Ok(())
 }
 
@@ -106,7 +81,7 @@ impl Group {
             .try_wait()?
             .map(|status| i64::from(status.code().unwrap_or(1) as u32)))
     }
-    pub fn release(&self, child: &mut Child) -> io::Result<()> {
+    pub fn release(&self, child: &mut Child, command: &str) -> io::Result<()> {
         // SAFETY: both handles stay live across synchronous assignment. The only
         // writer to the start gate is here, strictly after successful assignment.
         unsafe {
@@ -117,8 +92,14 @@ impl Group {
         child
             .stdin
             .take()
-            .ok_or_else(|| io::Error::other("Missing Bash start gate."))?
-            .write_all(b"start\n")
+            .ok_or_else(|| io::Error::other("Missing PowerShell start gate."))?
+            .write_all(
+                format!(
+                    "{}!",
+                    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, command)
+                )
+                .as_bytes(),
+            )
     }
     pub fn terminate(&self, _: &Child) {
         // SAFETY: the job handle remains owned until the guard is dropped.
@@ -133,7 +114,7 @@ fn assignment_failure_never_releases_gate() {
     let dir = tempfile::tempdir().unwrap();
     let shell = super::Shell::new(dir.path(), &dir.path().join("scratch")).unwrap();
     let log = tempfile::tempfile_in(dir.path()).unwrap();
-    let mut process = shell.launch("touch unsafe", &log).unwrap();
+    let mut process = shell.launch("New-Item unsafe", &log).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(process.child.try_wait().unwrap().is_none());
     assert!(!dir.path().join("unsafe").exists());
@@ -153,8 +134,34 @@ fn assignment_failure_never_releases_gate() {
         },
         0
     );
-    assert!(process.group.release(&mut process.child).is_err());
+    assert!(
+        process
+            .group
+            .release(&mut process.child, "New-Item unsafe")
+            .is_err()
+    );
     assert!(process.child.stdin.is_some());
     drop(process);
     assert!(!dir.path().join("unsafe").exists());
+}
+
+#[test]
+fn native_unicode_and_exit_status() {
+    use crate::Runner;
+    let dir = tempfile::tempdir().unwrap();
+    let shell = super::Shell::temporary(dir.path()).unwrap();
+    let source = format!(
+        "# {}\n[Console]::Write('\"?\"'); cmd.exe /d /c exit 17",
+        "z".repeat(40000)
+    );
+    let result = shell.run(&source).unwrap();
+    assert_eq!(result.output, "\"?\"");
+    assert_eq!(result.exit_code, 17);
+    assert_ne!(
+        shell
+            .run("Get-Item -LiteralPath missing.txt")
+            .unwrap()
+            .exit_code,
+        0
+    );
 }

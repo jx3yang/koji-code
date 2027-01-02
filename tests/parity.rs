@@ -92,6 +92,10 @@ fn python_parity() {
             .unwrap()
             .remove(name)
             .unwrap();
+        // Shell policy and tool description evolved since the frozen Bash client.
+        let (policy, tools) = request_config(auto);
+        expected["input"][0]["content"] = policy.into();
+        expected["tools"][0]["description"] = tools[0]["description"].clone();
         // Intentional difference from the frozen pre-compaction Python CLI.
         if expected["model"] == "gpt-6.3-astra" {
             expected["context_management"] =

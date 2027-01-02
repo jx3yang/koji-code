@@ -175,7 +175,15 @@ fn sessions_lists_ids_and_resume_restores_approval_without_requests() {
     assert_eq!(listing.split_whitespace().count(), 3);
     for args in [&["resume"][..], &["resume", saved.id(), "--max-turns=1000"]] {
         let (out, log) = cli(root, args, "\u{feff}/usage\r\n/exit\r\n", LOCAL_ONLY, 0);
-        assert!(out.is_empty() && log.contains("ask before Bash") && log.contains("37 input"));
+        assert!(
+            out.is_empty()
+                && log.contains(if cfg!(windows) {
+                    "ask before PowerShell"
+                } else {
+                    "ask before Bash"
+                })
+                && log.contains("37 input")
+        );
         assert!(
             log.trim_end()
                 .ends_with(&format!("Resume: ./koji-code resume {}", saved.id()))
@@ -211,7 +219,11 @@ fn bridge_rejects_invalid_session_before_auth_or_execution() {
         serde_json::from_str::<serde_json::Value>(&out).unwrap(),
         serde_json::json!({"type":"error", "reason":"session"})
     );
-    assert_eq!(root.path().read_dir().unwrap().count(), 0);
+    let log = std::fs::read_to_string(root.path().join(".koji-logs/errors.jsonl")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(log.trim()).unwrap();
+    assert_eq!(record["reason"], "session");
+    assert!(!log.contains("offline probe") && !log.contains("invalid key"));
+    assert_eq!(root.path().read_dir().unwrap().count(), 1);
 }
 
 #[test]

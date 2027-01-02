@@ -27,7 +27,7 @@ use std::{
 };
 use terminal::display;
 
-const HELP: &str = "koji-code — Coding agent with Bash, Agent, Zerg and Cook
+const HELP: &str = "koji-code — Coding agent with a native shell, Agent, Zerg and Cook
 Usage: koji-code [OPTIONS] [COMMAND]
   (no command)            Interactive chat; type /help for commands
   run TASK                Work on a single task
@@ -46,7 +46,7 @@ Usage: koji-code [OPTIONS] [COMMAND]
   demo [--minerals N]     Second Hatchery: offline Zerg simulation (default 350)
 Options:
   --basalt                Use local Qwen4 at 127.0.0.1:18212 with separate sessions
-  --ask                   Confirm model delegations and Bash commands (default automatic)
+  --ask                   Confirm model delegations and shell commands (default automatic)
   --no-auto               Disable model delegation; explicit modes still work
   --verbose               Show individual commands and exit statuses
   --max-turns 1-1000      Requests per task or continuation (default unlimited)
@@ -228,6 +228,7 @@ pub fn main() -> u8 {
             130
         }
         Err(err) => {
+            koji_code::diagnostics::failure("cli", "failed");
             eprintln!("koji-code · {}", display(&err.to_string()));
             1
         }
@@ -246,7 +247,10 @@ fn doctor(auto: bool, basalt: bool) -> Result<()> {
     let path = bash_path()
         .map(|p| display(&p.to_string_lossy()))
         .unwrap_or_else(|| "missing".into());
-    println!("Bash       {path}");
+    println!(
+        "{}  {path}",
+        if cfg!(windows) { "PowerShell" } else { "Bash" }
+    );
     for (label, enabled) in [("Tools", auto), ("Workers", false)] {
         let (policy, tools) = prompts::request_config(enabled);
         let bytes = policy.len() + serde_json::to_vec(&tools).unwrap().len();
@@ -414,7 +418,13 @@ fn start(opts: Options) -> Result<u8> {
     let model = chat.model.clone();
     settings::apply(agent.config.chat.insert(chat), &mut ui);
     ui.show_id();
-    let actions = if opts.no_auto {
+    let actions = if cfg!(windows) {
+        if opts.no_auto {
+            "PowerShell"
+        } else {
+            "PowerShell and delegation"
+        }
+    } else if opts.no_auto {
         "Bash"
     } else {
         "Bash and delegation"
@@ -538,7 +548,7 @@ fn command_line(label: &str, text: &str, manual: bool, tty: bool) -> String {
     if !tty {
         return format!("{label}: {safe}");
     }
-    let prefix = if label == "Bash" {
+    let prefix = if matches!(label, "Bash" | "PowerShell") {
         "  $ ".to_string()
     } else {
         format!("  {label} › ")
@@ -617,7 +627,7 @@ impl AgentIo for Console {
         }
         let mode = proposal.mode();
         let label = match proposal {
-            Proposal::Bash { .. } => "Bash".into(),
+            Proposal::Bash { .. } => if cfg!(windows) { "PowerShell" } else { "Bash" }.into(),
             Proposal::Agent { tier, .. } => format!("Delegate agent ({tier})"),
             _ => format!("Delegate {}", mode.unwrap()),
         };
@@ -726,7 +736,12 @@ fn interactive_task(line: &str, agent: &mut Agent, ui: &mut Console) -> Result<O
                 command, status, ..
             } in &ui.commands
             {
-                show_command("Bash", command, true, ui.tty)?;
+                show_command(
+                    if cfg!(windows) { "PowerShell" } else { "Bash" },
+                    command,
+                    true,
+                    ui.tty,
+                )?;
                 eprintln!("{status}");
             }
         }

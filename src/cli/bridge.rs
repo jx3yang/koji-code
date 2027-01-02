@@ -30,8 +30,9 @@ struct Pipe<W> {
 impl<W: Write> Wire for Pipe<W> {
     fn send(&self, event: Value) -> io::Result<()> {
         let mut out = self.output.borrow_mut();
-        writeln!(out, "{event}")?;
-        out.flush()
+        writeln!(out, "{event}")
+            .and_then(|_| out.flush())
+            .inspect_err(|e| koji_code::diagnostics::io_failure("bridge.write", e))
     }
 
     fn line(&self) -> io::Result<String> {
@@ -243,6 +244,24 @@ impl Access {
     }
 }
 
+#[cfg(windows)]
+fn quote_windows(s: &str) -> String {
+    let mut out = String::from("\"");
+    let mut slashes = 0;
+    for ch in s.chars() {
+        if ch == '\\' {
+            slashes += 1;
+            continue;
+        }
+        out.push_str(&"\\".repeat(if ch == '"' { slashes * 2 + 1 } else { slashes }));
+        slashes = 0;
+        out.push(ch);
+    }
+    out.push_str(&"\\".repeat(slashes * 2));
+    out.push('"');
+    out
+}
+
 impl Sandbox {
     fn notice(&self) -> String {
         let mut text = format!(
@@ -251,6 +270,9 @@ impl Sandbox {
         );
         if self.windows_access {
             text.push_str(" For Windows, start a Bash tool call with powershell.exe -Command followed by raw PowerShell script without outer quotes. It runs as the Windows user outside the sandbox.");
+        }
+        if cfg!(windows) {
+            text = text.replace("Bash runs", "PowerShell runs");
         }
         text
     }
@@ -270,30 +292,75 @@ impl Sandbox {
             self.network,
             json!(root)
         );
-        let mut script = if cfg!(windows) {
-            String::from("exec env 'MSYS2_ARG_CONV_EXCL=*'")
-        } else {
-            String::from("exec")
-        };
-        // Each word, including the entire model command, is a single literal
-        // argument. Only Bash *inside* the sandbox may interpret that command.
-        for word in self.prefix.iter().map(String::as_str).chain([
-            "-c",
-            &mode,
-            "-c",
-            &policy,
-            "--",
-            &self.bash,
-            "--noprofile",
-            "--norc",
-            "-c",
-            command,
-        ]) {
-            script.push_str(" '");
-            script.push_str(&word.replace('\'', "'\\''"));
-            script.push('\'');
+        #[cfg(windows)]
+        {
+            // Never interpolate model text, paths or policy into the outer shell.
+            // Pass a single encoded inner script to the validated sandbox executable.
+            let inner = format!(
+                "$ErrorActionPreference='Stop'\n[Console]::OutputEncoding=$OutputEncoding=[Text.UTF8Encoding]::new($false)\n{command}\nif (!$?) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit 1 }}"
+            );
+            let encoded = STANDARD.encode(
+                inner
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            );
+            let args = self
+                .prefix
+                .iter()
+                .skip(1)
+                .map(String::as_str)
+                .chain([
+                    "-c",
+                    &mode,
+                    "-c",
+                    &policy,
+                    "--",
+                    &self.bash,
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-EncodedCommand",
+                    &encoded,
+                ])
+                .map(quote_windows)
+                .collect::<Vec<_>>()
+                .join(" ");
+            let exe = STANDARD.encode(&self.prefix[0]);
+            let args = STANDARD.encode(args);
+            Ok(format!(
+                r#"$p=[Diagnostics.ProcessStartInfo]::new()
+$p.UseShellExecute=$false
+$p.FileName=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{exe}'))
+$p.Arguments=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{args}'))
+$child=[Diagnostics.Process]::Start($p)
+$child.WaitForExit()
+exit $child.ExitCode"#
+            ))
         }
-        Ok(script)
+        #[cfg(unix)]
+        {
+            let mut script = String::from("exec");
+            // Each word, including the entire model command, is a single literal
+            // argument. Only Bash *inside* the sandbox may interpret that command.
+            for word in self.prefix.iter().map(String::as_str).chain([
+                "-c",
+                &mode,
+                "-c",
+                &policy,
+                "--",
+                &self.bash,
+                "--noprofile",
+                "--norc",
+                "-c",
+                command,
+            ]) {
+                script.push_str(" '");
+                script.push_str(&word.replace('\'', "'\\''"));
+                script.push('\'');
+            }
+            Ok(script)
+        }
     }
 }
 
@@ -651,6 +718,7 @@ fn serve(
         Some(mode) => agent.explicit(mode, prompt, None, &mut conversation),
         None => agent.ask(prompt, &mut conversation),
     }
+    .inspect_err(|error| koji_code::diagnostics::turn(session.id(), &agent.state, error))
     .map_err(|error| match error {
         Error::Storage(_) => "session",
         Error::Io(_) => "io",
@@ -710,6 +778,9 @@ pub(super) fn run(opts: Options) -> u8 {
             Ok((session, Some(key), api))
         },
     );
+    if let Err(reason) = &result {
+        koji_code::diagnostics::failure("bridge", reason);
+    }
     finish(pipe.as_ref(), result)
 }
 
@@ -907,7 +978,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let api = Arc::new(Fake::default());
         for enabled in [false, true] {
-            api.reply(vec![bash("printf private_marker; exit 3")]);
+            api.reply(vec![bash("echo private_marker; exit 3")]);
             api.reply(vec![message("done")]);
             let events = api.exchange_activity(root.path(), &payload(), enabled, true);
             assert_eq!(events[0].get("activity").is_some(), enabled);
@@ -1281,9 +1352,36 @@ mod tests {
         serde_json::from_str(spec.history.last().unwrap()["output"].as_str().unwrap()).unwrap()
     }
 
+    fn decode_script(s: &str) -> String {
+        let bytes = STANDARD.decode(s).unwrap();
+        String::from_utf16(
+            &bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| u16::from_le_bytes([b[0], b[1]]))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap()
+    }
     fn sandboxed(dir: &Path) -> Value {
         let bin = dir.join(if cfg!(windows) { "codex.exe" } else { "codex" });
         // A literal argv recorder, never a real sandbox or inner command.
+        #[cfg(windows)]
+        {
+            let source = dir.join("spy.rs");
+            fs::write(&source,r#"fn main(){print!("{}\0_\0",std::env::var("KOJI_TMP").unwrap());for arg in std::env::args().skip(1){print!("{arg}\0");}}"#).unwrap();
+            assert!(
+                std::process::Command::new("rustc")
+                    .arg(&source)
+                    .arg("-o")
+                    .arg(&bin)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        #[cfg(unix)]
         fs::write(
             &bin,
             r#"#!/bin/bash
@@ -1341,7 +1439,7 @@ printf '%s\0' "$KOJI_TMP" "$MSYS2_ARG_CONV_EXCL" "$@"
         assert_eq!(specs.len(), 5);
         assert!(specs.iter().all(|s| {
             s.instructions
-                .ends_with("Bash runs in a workspace-write sandbox. Network access is true.")
+                .ends_with(" runs in a workspace-write sandbox. Network access is true.")
         }));
         assert_eq!(specs[0].model.as_deref(), Some("override"));
         assert_eq!(specs[0].effort, Some(Effort::High));
@@ -1356,11 +1454,9 @@ printf '%s\0' "$KOJI_TMP" "$MSYS2_ARG_CONV_EXCL" "$@"
                 .unwrap()
                 .split_terminator('\0')
                 .collect();
-            assert_eq!(args.len(), 15, "{result}");
+            assert_eq!(args.len(), if cfg!(windows) { 16 } else { 15 }, "{result}");
             roots.push(args[0].to_owned());
-            if cfg!(windows) {
-                assert_eq!(args[1], "*");
-            }
+
             assert_eq!(
                 &args[2..8],
                 &[
@@ -1381,7 +1477,20 @@ printf '%s\0' "$KOJI_TMP" "$MSYS2_ARG_CONV_EXCL" "$@"
             );
             assert_eq!(args[9], "--");
             assert_eq!(Path::new(args[10]), bash_path().unwrap());
-            assert_eq!(&args[11..], &["--noprofile", "--norc", "-c", command]);
+            if cfg!(windows) {
+                assert_eq!(
+                    &args[11..15],
+                    &[
+                        "-NoLogo",
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-EncodedCommand"
+                    ]
+                );
+                assert!(decode_script(args[15]).contains(command));
+            } else {
+                assert_eq!(&args[11..], &["--noprofile", "--norc", "-c", command]);
+            }
         }
         assert_ne!(roots[0], roots[1]);
     }
@@ -1409,13 +1518,18 @@ printf '%s\0' "$KOJI_TMP" "$MSYS2_ARG_CONV_EXCL" "$@"
             for spec in specs.iter().skip(1).step_by(2) {
                 assert!(
                     spec.instructions
-                        .ends_with("Bash runs in a read-only sandbox. Network access is false.")
+                        .ends_with(" runs in a read-only sandbox. Network access is false.")
                 );
                 let result = tool_output(spec);
                 let output = result["output"].as_str().unwrap();
                 assert!(output.contains("sandbox_mode=\"read-only\""));
                 assert!(output.contains("network_access=false"));
-                assert!(output.contains("powershell.exe -Command Write-Output test"));
+                let inner = if cfg!(windows) {
+                    decode_script(output.split_terminator('\0').next_back().unwrap())
+                } else {
+                    output.to_owned()
+                };
+                assert!(inner.contains("powershell.exe -Command Write-Output test"));
             }
         }
     }
@@ -1572,7 +1686,11 @@ printf '%s\0' "$KOJI_TMP" "$MSYS2_ARG_CONV_EXCL" "$@"
         let temp = tempfile::tempdir().unwrap();
         let api = Arc::new(Fake::default());
         api.reply(vec![bash("printf first")]);
-        api.reply(vec![bash("printf second")]);
+        api.reply(vec![bash(if cfg!(windows) {
+            "[Console]::Write('second')"
+        } else {
+            "printf second"
+        })]);
         api.reply(vec![message("done")]);
         let events = api.exchange(temp.path(), &payload(), "no\nyes\n");
         assert_eq!(events[1]["strict"], false);

@@ -1,4 +1,4 @@
-//! Fresh supervised Bash per approved command. This is not a filesystem sandbox.
+//! Fresh supervised shell per approved command. This is not a filesystem sandbox.
 use crate::{Cancellation, Error, Report, Result, Runner, ToolResult, storage};
 use std::{
     env,
@@ -98,13 +98,13 @@ impl Shell {
         let bash = bash_path().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
-                "Bash missing. Install Git for Windows or /bin/bash.",
+                "Native shell unavailable. Check Windows PowerShell or /bin/bash.",
             )
         })?;
         let mut cmd = Command::new(&bash);
-        cmd.current_dir(&self.cwd)
-            .env_clear()
-            .args(["--noprofile", "--norc", "-c"]);
+        cmd.current_dir(&self.cwd).env_clear();
+        #[cfg(unix)]
+        cmd.args(["--noprofile", "--norc", "-c"]);
         inherit(
             &mut cmd,
             &["PATH", "HOME", "LANG", "LC_ALL", "USER", "GODEBUG"],
@@ -141,6 +141,9 @@ impl Runner for Shell {
             if self.cancel.is_cancelled() {
                 return Err(Error::Interrupted);
             }
+            #[cfg(windows)]
+            process.group.release(&mut process.child, command)?;
+            #[cfg(unix)]
             process.group.release(&mut process.child)?;
             process.wait(self.timeout, &self.cancel)?
         };

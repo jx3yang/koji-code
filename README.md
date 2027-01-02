@@ -10,9 +10,15 @@ Koji is a terminal coding agent for Linux, WSL and native Windows. It can run co
 
 ### Install
 
-Download a Windows x86-64, Linux x86-64 or Linux ARM64 package from a successful [Native Koji build](https://github.com/jx3yang/koji-code/actions/workflows/native.yml). Extract the artifact, verify the inner archive against its `.sha256` file and unpack it. Run the extracted `koji-code.exe` or `koji-code` directly. Install Git for Windows on Windows, or Bash and OpenSSL 3 on Linux.
+Download a Windows x86-64, Linux x86-64 or Linux ARM64 package from a successful [Native Koji build](https://github.com/jx3yang/koji-code/actions/workflows/native.yml). Extract the artifact, verify the inner archive against its `.sha256` file and unpack it. Run the extracted `koji-code.exe` or `koji-code` directly. Windows uses the built-in Windows PowerShell 5.1. Linux requires Bash and OpenSSL 3.
 
 For source builds, install current stable Rust and Cargo. Run `cargo build --locked --release` after updating the checkout. The launchers below use `target/release` and preserve your working directory. Alternatively, `cargo install --locked --path .` puts the executable on your Cargo path.
+
+### Failure diagnostics
+
+Koji writes local metadata to `~/.koji-logs/errors.jsonl` and rotates at 2 MiB. Correlate rows by PID and Unix milliseconds. I/O diagnostics include the source location, error kind and OS code when available. Bridge failures include the reason category. Turn failures include session ID, status and active worker. Logging is best effort and never resubmits commands.
+
+On Windows use `Get-Content "$HOME\.koji-logs\errors.jsonl" -Tail 20 -Wait` after the first failure.
 
 ### Windows PowerShell
 
@@ -25,7 +31,7 @@ cargo build --release --locked
 .\koji-code.cmd --ask
 ```
 
-Use `.\koji-code.cmd` wherever the examples show `./koji-code`. Commands run through Git Bash. Use `/paste` for multiline input and `/image` for a screenshot, then type your question or submit an empty line to discard it. While Koji works, type a correction and press Enter to steer, or press Ctrl-G to pause. At an approval prompt only a fresh F8 approves.
+Use `.\koji-code.cmd` wherever the examples show `./koji-code`. Commands run through Windows PowerShell with profiles disabled. The protocol retains the tool name `bash` for compatibility. Use `$env:KOJI_TMP` for scratch files. Use `/paste` for multiline input and `/image` for a screenshot, then type your question or submit an empty line to discard it. While Koji works, type a correction and press Enter to steer, or press Ctrl-G to pause. At an approval prompt only a fresh F8 approves.
 
 Run `auth` after moving from WSL unless you set `OPENAI_API_KEY`. Windows encrypts saved credentials and checkpoints with your account's DPAPI key. WSL history does not migrate automatically. Keep your profile, state and temporary folders private.
 
@@ -63,7 +69,7 @@ C:\Projects\koji-code\koji-code.cmd --basalt sessions
 C:\Projects\koji-code\koji-code.cmd --basalt resume
 ```
 
-Use your checkout path. On Linux use `./koji-code --basalt`. Local chat and workers use the same Qwen4 model. Chat settings and sessions are separate from OpenAI. Always pass `--basalt` for local use. The flag needs no API key and has no cloud fallback. Only use a trusted local server because Koji runs commands automatically by default. Add `--ask` to review commands or `--no-auto` for Bash alone. The offline `--basalt doctor` check does not test inference. The Nightwire bridge uses OpenAI only.
+Use your checkout path. On Linux use `./koji-code --basalt`. Local chat and workers use the same Qwen4 model. Chat settings and sessions are separate from OpenAI. Always pass `--basalt` for local use. The flag needs no API key and has no cloud fallback. Only use a trusted local server because Koji runs commands automatically by default. Add `--ask` to review commands or `--no-auto` for Bash alone. The offline `--basalt doctor` check does not test inference. Nightwire can select the local Qwen4 bridge.
 
 ### Long tasks on Basalt
 
@@ -85,7 +91,7 @@ Koji runs in the directory where you launch it. The main model can answer direct
 
 ![Astra can answer directly or propose a tool. Approved calls return bounded output or a report to the conversation.](docs/diagrams/architecture.svg)
 
-**Bash** is the only tool that runs shell commands. Each call starts a fresh shell. If no installed command fits, Koji can write a focused script in `$KOJI_TMP` and reuse it across calls. The three delegation tools take task descriptions, not shell syntax.
+**The shell** is the only tool that runs shell commands. Each call starts a fresh shell. If no installed command fits, Koji can write a focused script in `$KOJI_TMP` and reuse it across calls. The three delegation tools take task descriptions, not shell syntax.
 
 Child agents can use Bash but cannot delegate through the tool interface. The main conversation waits for a delegated report. `--ask` lets you review each proposed delegation and each Bash command separately. `--no-auto` removes delegation tools from main chat without changing Bash approvals. Explicit modes still work.
 
@@ -258,6 +264,6 @@ cargo test --locked --test parity -- --ignored
 cargo test --locked --release --lib replay_cost -- --ignored --nocapture
 ```
 
-The regular tests use scripted responses and real Bash. Only the optional parity test needs Python 3.11+ and Git history (`git fetch origin tag python-reference` for a shallow clone). It imports the frozen reference from a temporary Git archive, compares request payloads across tiers and round-trips an isolated session. The last command measures local serialization on synthetic histories, not model latency.
+The regular tests use scripted responses and the native shell. Only the optional parity test needs Python 3.11+ and Git history (`git fetch origin tag python-reference` for a shallow clone). It imports the frozen reference from a temporary Git archive, compares request payloads across tiers and round-trips an isolated session. The last command measures local serialization on synthetic histories, not model latency.
 
 See [design](docs/design.md), [acceptance checks](docs/plan.md), [Nightwire and rollback](rust/README.md) and [agent guide](AGENTS.md).

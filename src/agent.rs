@@ -660,7 +660,7 @@ impl Agent {
                     };
                     let _ = sender.send(Event::Done(index, response, started.elapsed(), saved));
                 })
-                .map_err(Error::Io)?;
+                .map_err(Error::from)?;
         }
         drop(tx);
         if let Some(left) = &mut self.remaining {
@@ -861,7 +861,11 @@ impl Agent {
             self.save(Status::Executing, io)?;
             let start = Instant::now();
             let runner = job.runner.as_deref().unwrap_or(self.runner.as_ref());
-            let result = runner.run(value)?;
+            let result = runner.run(value).inspect_err(|e| {
+                if let Error::Io(err) = e {
+                    crate::diagnostics::io_failure("shell.run", err);
+                }
+            })?;
             status = if result.exit_code == 0 && !result.timed_out {
                 ToolStatus::Completed
             } else {

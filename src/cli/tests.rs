@@ -100,7 +100,14 @@ fn request_limit_real_runner_checkpoint_and_restart() {
     let (mut agent, mut ui, _) = setup(
         &dir,
         vec![
-            bash("echo once >> marker", "one"),
+            bash(
+                if cfg!(windows) {
+                    "[IO.File]::AppendAllText((Join-Path $PWD marker), \"once`n\")"
+                } else {
+                    "echo once >> marker"
+                },
+                "one",
+            ),
             bash("echo twice >> marker", "two"),
         ],
     );

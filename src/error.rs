@@ -22,5 +22,13 @@ pub enum Error {
     #[error("{0}")]
     Storage(String),
     #[error(transparent)]
-    Io(#[from] std::io::Error),
+    Io(std::io::Error),
+}
+
+impl From<std::io::Error> for Error {
+    #[track_caller]
+    fn from(error: std::io::Error) -> Self {
+        crate::diagnostics::io_failure("io", &error);
+        Self::Io(error)
+    }
 }

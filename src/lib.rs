@@ -9,6 +9,7 @@ compile_error!("Koji process supervision currently supports Windows and Linux on
 pub mod agent;
 pub mod api;
 pub mod credentials;
+pub mod diagnostics;
 pub mod error;
 mod local_context;
 mod local_request;
