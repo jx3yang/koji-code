@@ -18,6 +18,8 @@ The agent loop owns the conversation. The model proposes commands. The CLI sets 
 
 `src/agent.rs` owns dispatch and replay. `src/api.rs` serializes history by reference from an isolated request snapshot. `src/workflows.rs` schedules delegated work. `src/cli/` owns the UI and one-turn Nightwire bridge. CLI main chat defaults to medium effort and low verbosity; the bridge loads the same workspace preferences before applying explicit model and effort overrides. Worker tiers and host permissions stay independent. Replay keeps the newest eight tool results whole. Beyond 128 KiB of cumulative tool results, large older shell outputs retain their head, tail and status in each request. Checkpoints, user text and delegation reports remain intact. Each request opens a new connection, with no automatic retries.
 
+Use `--basalt bridge` for local Qwen4. It uses the local checkpoint tree and loopback transport without loading a cloud credential. The regular bridge rejects qwen4. Test with both event flags enabled, verify tool approval, preview, same-ID resume and a fresh ID after clear. With the server down expect basalt_offline and no fallback.
+
 The bridge exports fixed error reasons only. HTTP 429 distinguishes `credits` (credit_balance_exhausted), `quota`, `rate_limit` and ambiguous `http_429`. Other rejections can report `auth`, `access`, `model`, `server` or `api`. Provider error text is never forwarded.
 
 ## Answer style

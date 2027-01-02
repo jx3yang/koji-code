@@ -199,8 +199,8 @@ fn parse(args: impl IntoIterator<Item = String>) -> std::result::Result<Options,
         }
         _ => return Err("Invalid command or arguments."),
     };
-    if opts.basalt && matches!(opts.action, Action::Auth | Action::Bridge) {
-        return Err("--basalt is unavailable for auth and bridge.");
+    if opts.basalt && matches!(opts.action, Action::Auth) {
+        return Err("--basalt is unavailable for auth.");
     }
     Ok(opts)
 }

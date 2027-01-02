@@ -343,6 +343,20 @@ struct Client {
 }
 
 impl Transport for Client {
+    fn local(&self) -> bool {
+        self.api.local()
+    }
+    fn local_window(&self) -> Option<usize> {
+        self.api.local_window()
+    }
+    fn local_tokens(&self, req: &RequestSpec) -> Option<usize> {
+        if self.notice.is_empty() {
+            return self.api.local_tokens(req);
+        }
+        let mut spec = req.clone();
+        spec.instructions.push_str(&self.notice);
+        self.api.local_tokens(&spec)
+    }
     fn create(
         &self,
         mut req: RequestSpec,
@@ -358,7 +372,7 @@ impl Transport for Client {
 struct Conversation<'a> {
     pipe: &'a dyn Wire,
     session: &'a Session,
-    key: &'a Secret,
+    key: Option<&'a Secret>,
     model: &'a str,
     pending: Option<String>,
     events: bool,
@@ -437,7 +451,7 @@ impl AgentIo for Conversation<'_> {
         }
     }
     fn checkpoint(&mut self, state: &Checkpoint) -> Result<()> {
-        self.session.save(state, self.key)?;
+        self.session.save_checked(state, self.key)?;
         if let Some(events) = &mut self.activity {
             for frame in events.drain(..) {
                 self.pipe.send(frame)?;
@@ -528,9 +542,23 @@ fn serve(
     path: &OsStr,
     events: bool,
     activity: bool,
-    setup: impl FnOnce(Selection) -> Turn<(Session, Secret, Arc<dyn Transport>)>,
+    setup: impl FnOnce(Selection) -> Turn<(Session, Option<Secret>, Arc<dyn Transport>)>,
 ) -> Turn<()> {
     let req = Request::parse(&pipe.line().map_err(|_| "request")?)?;
+    if opts.basalt {
+        if req.model.as_deref().is_some_and(|m| m != "qwen4") {
+            return Err("request");
+        }
+        if !req.images.is_empty() {
+            return Err("image");
+        }
+    } else if req
+        .model
+        .as_deref()
+        .is_some_and(|m| m.eq_ignore_ascii_case("qwen4"))
+    {
+        return Err("request");
+    }
     let effort = req
         .effort
         .as_deref()
@@ -566,7 +594,9 @@ fn serve(
         }
     };
     let mut chat = settings::load(&session).unwrap_or_default();
-    if let Some(model) = req.model.filter(|m| !m.is_empty()) {
+    if opts.basalt {
+        chat.model = "qwen4".into();
+    } else if let Some(model) = req.model.filter(|m| !m.is_empty()) {
         chat.model = model;
     }
     if effort.is_some() {
@@ -591,7 +621,9 @@ fn serve(
         started["steering"] = true.into();
     }
     if events {
-        if let Some(limits) = koji_code::api::context_limits(&chat.model) {
+        if let Some(window) = client.local_window() {
+            started["context_window"] = window.into();
+        } else if let Some(limits) = koji_code::api::context_limits(&chat.model) {
             started["context_window"] = limits.context_window.into();
             started["compact_at"] = limits.compact_at.into();
         }
@@ -602,7 +634,7 @@ fn serve(
     let mut conversation = Conversation {
         pipe: pipe.as_ref(),
         session: &session,
-        key: &key,
+        key: key.as_ref(),
         model: &client.model,
         pending: None,
         events,
@@ -619,13 +651,21 @@ fn serve(
     .map_err(|error| match error {
         Error::Storage(_) => "session",
         Error::Io(_) => "io",
+        Error::Rejected("context_length_exceeded", _) => "context_length_exceeded",
+        Error::Paused(reason) if opts.basalt && reason.starts_with("Cannot reach Basalt on ") => {
+            "basalt_offline"
+        }
+        Error::ConnectionLost(_) if opts.basalt => "basalt_offline",
+        Error::Paused(_) | Error::Interrupted if opts.basalt => "basalt_error",
+        Error::Api(_) | Error::Protocol(_) | Error::Rejected(..) if opts.basalt => "basalt_error",
         Error::Rejected(code, _) => code,
         Error::ConnectionLost(_) => "connection",
         Error::TurnLimit => "turn_limit",
+        _ if opts.basalt => "basalt_error",
         _ => "api",
     })?;
     if answer.trim().is_empty() {
-        return Err("api");
+        return Err(if opts.basalt { "basalt_error" } else { "api" });
     }
     pipe.send(json!({"type":"result", "session":session.id(), "answer":answer}))
         .map_err(|_| "io")
@@ -646,6 +686,7 @@ pub(super) fn run(opts: Options) -> u8 {
         input,
         output: RefCell::new(io::stdout()),
     });
+    let local = opts.basalt;
     let result = serve(
         pipe.clone(),
         opts,
@@ -653,11 +694,17 @@ pub(super) fn run(opts: Options) -> u8 {
         env::var("KOJI_NIGHTWIRE_EVENTS").as_deref() == Ok("1"),
         env::var("KOJI_NIGHTWIRE_ACTIVITY").as_deref() == Ok("1"),
         |selection| {
+            if local {
+                let cwd = env::current_dir().map_err(|_| "session")?;
+                let root = Session::basalt_root().map_err(|_| "session")?;
+                let session = Session::open_in(&root, &cwd, selection).map_err(|_| "session")?;
+                return Ok((session, None, Arc::new(Responses::basalt())));
+            }
             let key = credentials::load_key().map_err(|_| "auth")?;
             let cwd = env::current_dir().map_err(|_| "session")?;
             let session = Session::open(&cwd, selection).map_err(|_| "session")?;
             let api = Arc::new(Responses::new(key.clone()));
-            Ok((session, key, api))
+            Ok((session, Some(key), api))
         },
     );
     finish(pipe.as_ref(), result)
@@ -727,7 +774,7 @@ mod tests {
     fn correction_crossing_approval_never_authorizes_and_ack_waits_for_save() {
         let root = tempfile::tempdir().unwrap();
         let session = Session::open_in(root.path(), root.path(), Selection::New).unwrap();
-        let key = key();
+        let key = Some(key());
         let (sender, input) = mpsc::sync_channel(8);
         let pipe = Pipe {
             input,
@@ -736,7 +783,7 @@ mod tests {
         let mut chat = Conversation {
             pipe: &pipe,
             session: &session,
-            key: &key,
+            key: key.as_ref(),
             model: DEFAULT_MODEL,
             pending: None,
             events: true,
@@ -828,7 +875,7 @@ mod tests {
                 explicit,
                 |selection| {
                     let session = Session::open_in(dir.path(), dir.path(), selection).unwrap();
-                    Ok((session, key(), Arc::new(Gated(sender, tx))))
+                    Ok((session, Some(key()), Arc::new(Gated(sender, tx))))
                 },
             )
             .unwrap();
@@ -1155,7 +1202,7 @@ mod tests {
                 activity,
                 |selection| {
                     let session = Session::open_in(dir, dir, selection).map_err(|_| "session")?;
-                    Ok((session, key(), self.clone()))
+                    Ok((session, Some(key()), self.clone()))
                 },
             );
             finish(host.as_ref(), result);
@@ -1185,7 +1232,7 @@ mod tests {
                 false,
                 |selection| {
                     let session = Session::open_in(dir, dir, selection).map_err(|_| "session")?;
-                    Ok((session, key(), self.clone()))
+                    Ok((session, Some(key()), self.clone()))
                 },
             );
             let code = finish(pipe.as_ref(), result);
@@ -1203,6 +1250,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn local_mode_is_explicit_and_never_loads_cloud_for_qwen() {
+        let opts = parse(["--basalt".into(), "bridge".into()]).unwrap();
+        assert!(opts.basalt);
+        let mut req = payload();
+        req["model"] = json!("qwen4");
+        let dir = tempfile::tempdir().unwrap();
+        let events = Arc::new(Fake::default()).exchange(dir.path(), &req, "");
+        assert_eq!(events[0]["reason"], "request");
+        let api = Responses::basalt();
+        assert!(api.local());
+    }
     fn key() -> Secret {
         Secret::new("synthetic-bridge-test-credential").unwrap()
     }
