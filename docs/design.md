@@ -20,6 +20,8 @@ The agent loop owns the conversation. The model proposes commands. The CLI sets 
 
 Use `--basalt bridge` for local Qwen4. It uses the local checkpoint tree and loopback transport without loading a cloud credential. The regular bridge rejects qwen4. Test with both event flags enabled, verify tool approval, preview, same-ID resume and a fresh ID after clear. With the server down expect basalt_offline and no fallback.
 
+For a saved unfinished workflow, a standalone `/continue` resumes its steps. An ordinary follow-up redirects to the main conversation using the same interruption record as live steering. Neither path replays interrupted commands or relaxes approval settings.
+
 The bridge exports fixed error reasons only. HTTP 429 distinguishes `credits` (credit_balance_exhausted), `quota`, `rate_limit` and ambiguous `http_429`. Other rejections can report `auth`, `access`, `model`, `server` or `api`. Provider error text is never forwarded.
 
 ## Answer style

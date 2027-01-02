@@ -468,29 +468,31 @@ impl Agent {
         }
         Ok(())
     }
+    /// Resolve a pending delegation before accepting a replacement instruction.
+    pub fn redirect_workflow(&mut self, io: &mut dyn AgentIo) {
+        if let Some(flow) = self.state.workflow.take() {
+            self.end_tool(ToolStatus::Interrupted, io);
+            let note = format!(
+                "Stopped {} for new instructions. Prior commands may have changed the workspace. Inspect before proceeding; do not repeat denied actions.",
+                flow.mode
+            );
+            let item = match flow.call_id {
+                Some(id) => output(&id, json!({"interrupted":note}).to_string()),
+                None => user(format!("Original task: {}\n{note}", prompt_text(&flow.task)).into()),
+            };
+            self.state.history.push(item);
+            io.info(&format!(
+                "{} stopped · returning to main conversation",
+                flow.mode
+            ));
+        }
+    }
     fn steer(&mut self, io: &mut dyn AgentIo) -> Run<()> {
         self.check_cancel()?;
         let Steering { messages, pause } = io.steer();
         let redirect = !messages.is_empty();
         if redirect {
-            if let Some(flow) = self.state.workflow.take() {
-                self.end_tool(ToolStatus::Interrupted, io);
-                let note = format!(
-                    "Stopped {} for new instructions. Prior commands may have changed the workspace. Inspect before proceeding; do not repeat denied actions.",
-                    flow.mode
-                );
-                let item = match flow.call_id {
-                    Some(id) => output(&id, json!({"interrupted":note}).to_string()),
-                    None => {
-                        user(format!("Original task: {}\n{note}", prompt_text(&flow.task)).into())
-                    }
-                };
-                self.state.history.push(item);
-                io.info(&format!(
-                    "{} stopped · returning to main conversation",
-                    flow.mode
-                ));
-            }
+            self.redirect_workflow(io);
             self.state.history.extend(messages.into_iter().map(user));
             self.save(Status::Working, io)?;
         }

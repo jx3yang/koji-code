@@ -574,9 +574,8 @@ fn serve(
     } else {
         Checkpoint::default()
     };
-    if state.workflow.is_some() {
-        return Err("workflow");
-    }
+    let pending = state.workflow.is_some();
+    let resume = pending && req.images.is_empty() && req.prompt.trim() == "/continue";
     // Session::restore also sets ask on interrupted execution.
     state.ask |= opts.ask;
     let (mode, prompt) = req.content()?;
@@ -644,7 +643,11 @@ fn serve(
         last: None,
     };
     pipe.send(started).map_err(|_| "io")?;
+    if pending && !resume {
+        agent.redirect_workflow(&mut conversation);
+    }
     let answer = match mode {
+        None if resume => agent.resume(&mut conversation),
         Some(mode) => agent.explicit(mode, prompt, None, &mut conversation),
         None => agent.ask(prompt, &mut conversation),
     }
@@ -1418,7 +1421,7 @@ printf '%s\0' "$KOJI_TMP" "$MSYS2_ARG_CONV_EXCL" "$@"
     }
 
     #[test]
-    fn strict_resume_denies_without_exact_yes_and_rejects_workflows() {
+    fn strict_resume_denies_without_exact_yes_and_redirects_workflows() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let session = Session::open_in(dir, dir, Selection::New).unwrap();
@@ -1467,10 +1470,43 @@ printf '%s\0' "$KOJI_TMP" "$MSYS2_ARG_CONV_EXCL" "$@"
                 &key(),
             )
             .unwrap();
-        assert_eq!(
-            api.exchange(dir, &req, ""),
-            vec![json!({"type":"error","reason":"workflow"})]
+        api.reply(vec![message("redirected")]);
+        let events = api.exchange(dir, &req, "");
+        assert_eq!(events.last().unwrap()["answer"], "redirected");
+        let restored = session.restore().unwrap();
+        assert!(restored.ask && restored.workflow.is_none());
+        assert!(
+            restored.history[0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("Original task")
         );
+        assert_eq!(restored.history[1]["content"], "question");
+    }
+    #[test]
+    fn bridge_continues_saved_workflow_on_explicit_request() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let session = Session::open_in(dir, dir, Selection::New).unwrap();
+        session
+            .save(
+                &Checkpoint {
+                    workflow: Some(Workflow::new(Mode::Agent, "task".into())),
+                    ..Default::default()
+                },
+                &key(),
+            )
+            .unwrap();
+        let mut req = payload();
+        req["session"] = session.id().into();
+        req["prompt"] = "/continue".into();
+        let api = Arc::new(Fake::default());
+        api.reply(vec![message("resumed")]);
+        let events = api.exchange(dir, &req, "");
+        assert_eq!(events.last().unwrap()["answer"], "resumed");
+        let checkpoint = session.restore().unwrap();
+        assert!(checkpoint.workflow.is_none());
+        assert_eq!(checkpoint.history[0]["content"], "task");
     }
 
     #[test]
