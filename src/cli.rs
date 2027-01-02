@@ -6,6 +6,7 @@ mod demo;
 mod editor;
 mod images;
 mod markdown;
+mod memory;
 mod settings;
 mod terminal;
 
@@ -37,6 +38,9 @@ Usage: koji-code [OPTIONS] [COMMAND]
   bridge                  Serve one Nightwire turn over JSON lines
   doctor                  Check local settings without an API request
   sessions                List saved session IDs here, newest first
+  --basalt history QUERY  Search saved local text in this workspace
+  --basalt task [ID]      Inspect local task progress (latest by default)
+  --basalt evidence ID@N  Read saved text at item N (or ID@STEP@N for workers)
   resume [ID]             Restore by ID or use the latest session
   resume --from-file PATH Start a new chat with trusted handoff notes
   demo [--minerals N]     Second Hatchery: offline Zerg simulation (default 350)
@@ -87,6 +91,7 @@ enum Action {
     Doctor,
     Auth,
     Sessions,
+    Memory(memory::Command),
     Demo(u64),
     Help,
 }
@@ -172,6 +177,11 @@ fn parse(args: impl IntoIterator<Item = String>) -> std::result::Result<Options,
         Some("bridge") if operand.is_none() => Action::Bridge,
         Some("doctor") if operand.is_none() => Action::Doctor,
         Some("auth") if operand.is_none() => Action::Auth,
+        Some(cmd @ ("history" | "task" | "evidence"))
+            if opts.basalt && opts.max_turns.is_none() =>
+        {
+            Action::Memory(memory::parse(cmd, operand)?)
+        }
         Some("sessions") if operand.is_none() => Action::Sessions,
         Some("demo") if operand.is_none() && opts.max_turns.is_none() => Action::Demo(minerals),
         Some("resume") => match (file, operand) {
@@ -268,6 +278,7 @@ fn execute(opts: Options) -> Result<u8> {
             credentials::save_key()?;
             eprintln!("API key saved.");
         }
+        Action::Memory(cmd) => memory::run(cmd)?,
         Action::Sessions => {
             let saved = if opts.basalt {
                 Session::saved_in(&Session::basalt_root()?, &env::current_dir()?)?
@@ -553,6 +564,14 @@ fn command_line(label: &str, text: &str, manual: bool, tty: bool) -> String {
 }
 
 impl AgentIo for Console {
+    fn context_usage(&mut self, used: usize, limit: usize, compacted: bool) {
+        let suffix = if compacted { " compacted" } else { "" };
+        let line = format!("ctx ~{used}/{limit}{suffix}");
+        if !self.interactive && (self.tty || compacted) {
+            eprintln!("{line}");
+        }
+        self.live.surface.context = Some(line);
+    }
     fn streaming(&self) -> bool {
         self.interactive
     }
@@ -689,10 +708,15 @@ fn interactive_task(line: &str, agent: &mut Agent, ui: &mut Console) -> Result<O
         "" => (),
         "/session" => ui.show_id(),
         "/help" => eprintln!("{COMMANDS}"),
-        "/usage" => eprintln!(
-            "{} input · {} output tokens",
-            agent.state.usage.input_tokens, agent.state.usage.output_tokens
-        ),
+        "/usage" => {
+            if let Some(context) = &ui.live.surface.context {
+                eprintln!("{context}");
+            }
+            eprintln!(
+                "{} input · {} output tokens",
+                agent.state.usage.input_tokens, agent.state.usage.output_tokens
+            );
+        }
         "/image" => eprintln!("Clipboard images require an interactive terminal."),
         "/tools" => {
             if ui.commands.is_empty() {
@@ -708,6 +732,7 @@ fn interactive_task(line: &str, agent: &mut Agent, ui: &mut Console) -> Result<O
         }
         "/clear" => {
             ui.session.clear()?;
+            ui.live.surface.context = None;
             ui.live.surface.editor.clear();
             agent.state = Checkpoint {
                 ask: agent.state.ask,

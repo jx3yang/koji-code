@@ -48,6 +48,14 @@ The CLI flag `--basalt` selects a fixed HTTP loopback address (127.0.0.1 port 18
 
 For acceptance, run offline tests for the HTTP headers, worker model and separate session discovery. With a live Basalt server, ask Koji to read a new random value from a temporary file via Bash. Verify the command, returned value and local resume hint. A scripted engine can verify the protocol independently of GPU availability.
 
+### Local context budgeting
+
+Only the local transport uses this policy. Probe /v1/models for qwen4, cache the window for 15 seconds and assume 8192 if unavailable. Count serialized policy, tools and history with /tokenize when feasible. This estimates the input because the server applies its own chat template. Fall back to a byte heuristic when probing fails. The 32768 profile targets at most 23552 input tokens with 8192 for generation and 1024 for estimation error. Smaller explicit output caps still apply. Probes run on the cancellable request worker with one-second timeouts.
+
+Rebuild disposable snapshots from the original records. Keep user turns, tool pairs and the newest event. Bound tool output with head and tail excerpts, then evict older groups with a small action ledger when space permits. The ledger is extractive and untrusted. This preserves unchanged prefixes where possible but does not guarantee KV reuse. Retry once only for a recognized HTTP context rejection and only with a smaller snapshot. Oversized required content fails visibly. Local workers serialize inference so a queued request cannot consume a second worker's deadline. Sessions still cost disk space and replay processing proportional to history. Search reads the existing checkpoint store without an additional index.
+
+Acceptance includes an offline 40-command workflow with 1.2 MB of synthetic digit output and over one million heuristic units. Assert each command runs once, all 82 history items remain and each outgoing snapshot fits. This is not a million-token live benchmark. With a trusted 32K server on port 18212, run `cargo test --locked --lib live_basalt_large_result -- --ignored --nocapture` to send a synthetic 300 KB tool result through compaction and verify its final marker. In the Windows Qwen4 check, estimated input was 3890 and reported input was 4003.
+
 ## Trust boundary
 
 The runner starts in the workspace with a restricted environment. It inherits `PATH`, `HOME`, `LANG`, `LC_ALL`, `USER` and `GODEBUG` when set, and supplies `KOJI_TMP`. It sets no Go runtime defaults. **Bash runs with the operator's filesystem and network access.** Approval covers everything the command invokes, including generated scripts. Inspect a script before approving execution. A command can read accessible credentials from disk even when the runner omits their environment variables. Use an isolated account or container for untrusted work.

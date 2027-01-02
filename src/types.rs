@@ -91,6 +91,15 @@ pub struct Report {
 
 /// Call on a disposable request worker, never the conversation thread.
 pub trait Transport: Send + Sync {
+    fn local(&self) -> bool {
+        false
+    }
+    fn local_window(&self) -> Option<usize> {
+        None
+    }
+    fn local_tokens(&self, _req: &RequestSpec) -> Option<usize> {
+        None
+    }
     fn create(&self, req: RequestSpec, cancel: Cancellation, preview: Preview) -> Result<Response>;
 }
 

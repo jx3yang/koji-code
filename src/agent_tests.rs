@@ -984,3 +984,77 @@ fn replay_cost() {
     req.history.push(user(image));
     measure(&req, 5);
 }
+
+#[test]
+fn local_long_workflow_preserves_checkpoint_and_executes_each_command_once() {
+    struct Worker(AtomicUsize);
+    impl Transport for Worker {
+        fn local(&self) -> bool {
+            true
+        }
+        fn local_window(&self) -> Option<usize> {
+            Some(32768)
+        }
+        fn create(&self, spec: RequestSpec, _: Cancellation, _: Preview) -> Result<Response> {
+            let n = self.0.fetch_add(1, SeqCst);
+            assert_eq!(spec.history[0], user("goal".into()));
+            assert!(crate::local_context::estimate(&spec.history) < 23552);
+            if n > 0 {
+                assert_eq!(
+                    spec.history.last().unwrap()["call_id"],
+                    format!("call{}", n - 1)
+                );
+            }
+            if n == 40 {
+                return Ok(answer("done"));
+            }
+            assert!(n < 40);
+            Ok(response(vec![call(
+                "bash",
+                json!({"command":format!("step{n}")}),
+                &format!("call{n}"),
+            )]))
+        }
+    }
+    struct Logs(Rc<RefCell<Vec<String>>>);
+    impl Runner for Logs {
+        fn run(&self, cmd: &str) -> Result<ToolResult> {
+            self.0.borrow_mut().push(cmd.into());
+            Ok(ToolResult {
+                exit_code: 0,
+                output: "1234567890".repeat(3000),
+                timed_out: false,
+                full_output_path: None,
+            })
+        }
+        fn report(&self, _: &str) -> Result<Report> {
+            unreachable!()
+        }
+    }
+    #[derive(Default)]
+    struct Count(usize);
+    impl AgentIo for Count {
+        fn checkpoint(&mut self, _: &Checkpoint) -> Result<()> {
+            Ok(())
+        }
+        fn context_usage(&mut self, used: usize, limit: usize, compressed: bool) {
+            assert!(used < limit);
+            self.0 += usize::from(compressed);
+        }
+    }
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut agent = Agent::new(
+        Arc::new(Worker(AtomicUsize::new(0))),
+        Box::new(Logs(log.clone())),
+        Checkpoint::default(),
+    );
+    let mut io = Count::default();
+    agent.ask("goal", &mut io).unwrap();
+    assert!(io.0 >= 39);
+    assert_eq!(
+        *log.borrow(),
+        (0..40).map(|n| format!("step{n}")).collect::<Vec<_>>()
+    );
+    assert_eq!(agent.state.history.len(), 82);
+    assert!(crate::local_context::estimate(&agent.state.history) > 1_000_000);
+}

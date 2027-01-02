@@ -65,6 +65,20 @@ C:\Projects\koji-code\koji-code.cmd --basalt resume
 
 Use your checkout path. On Linux use `./koji-code --basalt`. Local chat and workers use the same Qwen4 model. Chat settings and sessions are separate from OpenAI. Always pass `--basalt` for local use. The flag needs no API key and has no cloud fallback. Only use a trusted local server because Koji runs commands automatically by default. Add `--ask` to review commands or `--no-auto` for Bash alone. The offline `--basalt doctor` check does not test inference. The Nightwire bridge uses OpenAI only.
 
+### Long tasks on Basalt
+
+Local chat and workers automatically budget their own context. Watch the estimated input in the terminal or use `/usage`. A compacted request keeps your instructions and recent results while the local checkpoint retains the recorded history. For large projects use `/zerg` to split distinct assignments into fresh worker contexts. Local inference runs one worker at a time.
+
+From the same workspace, inspect saved sessions without contacting a model. Replace the example reference with one printed by history or task.
+
+```powershell
+C:\Projects\koji-code\koji-code.cmd --basalt task
+C:\Projects\koji-code\koji-code.cmd --basalt history "parser"
+C:\Projects\koji-code\koji-code.cmd --basalt evidence latest@3
+```
+
+For workers use `ID@STEP@N` while the step history is available. Search scans private checkpoints and shows up to ten matches. Recorded text may include sensitive output. Scratch paths can expire. Use a short trusted handoff with `--basalt resume --from-file HANDOFF.md` if your user messages alone outgrow the window. Compaction can lose details. Verify prior work against the repository before repeating an edit.
+
 ## How Koji works
 
 Koji runs in the directory where you launch it. The main model can answer directly or call one of four native tools at a time: `bash(command)`, `agent(task, tier)`, `zerg(task)` or `cook(task)`. After each result, it can check the evidence, take another step or answer you.

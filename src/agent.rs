@@ -137,6 +137,7 @@ pub trait AgentIo {
     }
     fn emit(&mut self, _text: &str) {}
     fn info(&mut self, _text: &str) {}
+    fn context_usage(&mut self, _used: usize, _limit: usize, _compacted: bool) {}
     fn context_compacted(&mut self) {
         self.info("Context compacted. Full transcript retained locally.");
     }
@@ -573,6 +574,7 @@ fn replay(history: &History) -> (History, usize) {
 }
 
 enum Event {
+    Context(usize, usize, bool),
     Text(String),
     Done(usize, Result<Response>, Duration, usize),
 }
@@ -598,7 +600,13 @@ impl Agent {
         });
         for (index, job) in jobs.iter().enumerate() {
             let (instructions, tools) = request_config(job.key.is_none() && self.config.auto);
-            let (history, saved) = replay(self.history(job.key.as_deref()));
+            let local = self.transport.local();
+            let full = self.history(job.key.as_deref());
+            let (history, saved) = if local {
+                (full.clone(), 0)
+            } else {
+                replay(full)
+            };
             let mut spec = RequestSpec {
                 instructions,
                 tools,
@@ -635,7 +643,19 @@ impl Agent {
                         return;
                     }
                     let started = Instant::now();
-                    let response = transport.create(spec, token, preview);
+                    let response = if local {
+                        crate::local_request::send(
+                            transport.as_ref(),
+                            spec,
+                            token,
+                            preview,
+                            |used, limit, changed| {
+                                let _ = sender.send(Event::Context(used, limit, changed));
+                            },
+                        )
+                    } else {
+                        transport.create(spec, token, preview)
+                    };
                     let _ = sender.send(Event::Done(index, response, started.elapsed(), saved));
                 })
                 .map_err(Error::Io)?;
@@ -666,6 +686,7 @@ impl Agent {
             // Count all returned usage before acting on any proposal or steering.
             for event in event.into_iter().chain(rx.try_iter().take(64)) {
                 match event {
+                    Event::Context(used, limit, changed) => io.context_usage(used, limit, changed),
                     Event::Text(text) => io.preview(&text),
                     Event::Done(index, response, elapsed, saved) => {
                         io.request_finished(
@@ -714,7 +735,9 @@ impl Agent {
             if step == 0 {
                 self.save(Status::Working, io)?;
             }
-            pending.truncate(self.remaining.unwrap_or(3).min(3));
+            // The local server has one inference slot. Give each worker its own deadline.
+            let width = if self.transport.local() { 1 } else { 3 };
+            pending.truncate(self.remaining.unwrap_or(width).min(width));
             if pending.is_empty() {
                 self.save(Status::Paused, io)?;
                 return Err(Error::TurnLimit.into());

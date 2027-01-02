@@ -57,6 +57,7 @@ const HOST: &str = "api.openai.com";
 #[derive(Clone)]
 pub struct Responses {
     key: Option<Secret>,
+    window: std::sync::Arc<std::sync::Mutex<Option<(Instant, usize)>>>,
     pub model: String,
 }
 
@@ -136,6 +137,7 @@ impl Responses {
     pub fn new(key: Secret) -> Self {
         Self {
             key: Some(key),
+            window: Default::default(),
             model: DEFAULT_MODEL.to_owned(),
         }
     }
@@ -143,6 +145,7 @@ impl Responses {
     pub fn basalt() -> Self {
         Self {
             key: None,
+            window: Default::default(),
             model: "qwen4".into(),
         }
     }
@@ -265,15 +268,10 @@ impl Responses {
                 check()?;
                 let response = tx.send_request(request).await.map_err(lost)?;
                 if response.status() != StatusCode::OK {
-                    if self.key.is_none() {
-                        return Err(Error::Api(format!(
-                            "Local Basalt returned HTTP {}. Check the server log.",
-                            response.status().as_u16()
-                        )));
-                    }
                     let status = response.status();
+                    let local_context = self.local() && matches!(status.as_u16(), 400 | 413 | 422);
                     let mut detail = Vec::new();
-                    if status.as_u16() == 429 {
+                    if local_context || (!self.local() && status.as_u16() == 429) {
                         let mut body = response.into_body();
                         while let Some(Ok(frame)) = body.frame().await {
                             check()?;
@@ -285,6 +283,31 @@ impl Responses {
                                 detail.extend_from_slice(data);
                             }
                         }
+                    }
+                    if self.local() {
+                        let code = serde_json::from_slice::<Value>(&detail).unwrap_or_default();
+                        if local_context
+                            && matches!(
+                                code["error"]["code"]
+                                    .as_str()
+                                    .or_else(|| code["error"]["type"].as_str()),
+                                Some("context_length_exceeded" | "exceed_context_size_error")
+                            )
+                        {
+                            // Basalt may have restarted with a smaller context.
+                            if let Ok(mut cache) = self.window.lock() {
+                                *cache = None;
+                            }
+                            return Err(Error::Rejected(
+                                "context_length_exceeded",
+                                "Basalt rejected the request because it exceeded the context window."
+                                    .into(),
+                            ));
+                        }
+                        return Err(Error::Api(format!(
+                            "Local Basalt returned HTTP {}. Check the server log.",
+                            status.as_u16()
+                        )));
                     }
                     return Err(rejected(status, &detail));
                 }
@@ -334,7 +357,104 @@ impl Responses {
     }
 }
 
+// Optional loopback-only probes. No credentials, proxy, redirects or generation.
+// Failure leaves budgeting to the offline estimator. Bound both time and bytes.
+fn basalt_probe(builder: hyper::http::request::Builder, bytes: Vec<u8>) -> Option<Value> {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        return None;
+    }
+    let request = builder
+        .header("Host", BASALT)
+        .header("Content-Type", "application/json")
+        .body(Full::new(Bytes::from(bytes)))
+        .ok()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(1), async {
+            let io = TcpStream::connect(BASALT).await.ok()?;
+            let (mut tx, conn) = http1::handshake(TokioIo::new(io)).await.ok()?;
+            tokio::spawn(conn);
+            let response = tx.send_request(request).await.ok()?;
+            if response.status() != StatusCode::OK {
+                return None;
+            }
+            let mut body = response.into_body();
+            let mut data = Vec::new();
+            while let Some(frame) = body.frame().await {
+                if let Some(chunk) = frame.ok()?.data_ref() {
+                    if data.len() + chunk.len() > 2 * 1024 * 1024 {
+                        return None;
+                    }
+                    data.extend_from_slice(chunk);
+                }
+            }
+            serde_json::from_slice(&data).ok()
+        })
+        .await
+        .ok()
+        .flatten()
+    })
+}
+
+fn advertised_window(models: &Value) -> Option<usize> {
+    let model = models["data"]
+        .as_array()?
+        .iter()
+        .find(|row| row["id"] == "qwen4")?;
+    let window = model["context_length"]
+        .as_u64()
+        .or_else(|| model["meta"]["n_ctx"].as_u64())?;
+    (1..=1_048_576).contains(&window).then_some(window as usize)
+}
+
 impl Transport for Responses {
+    fn local(&self) -> bool {
+        self.key.is_none()
+    }
+
+    fn local_window(&self) -> Option<usize> {
+        if !self.local() {
+            return None;
+        }
+        if let Some((when, window)) = self.window.lock().ok().and_then(|value| *value)
+            && when.elapsed() < Duration::from_secs(15)
+        {
+            return Some(window);
+        }
+        let window = basalt_probe(Request::get("/v1/models"), Vec::new())
+            .as_ref()
+            .and_then(advertised_window)
+            .unwrap_or(8192);
+        if let Ok(mut cache) = self.window.lock() {
+            *cache = Some((Instant::now(), window));
+        }
+        Some(window)
+    }
+
+    fn local_tokens(&self, req: &RequestSpec) -> Option<usize> {
+        if !self.local() {
+            return None;
+        }
+        // /tokenize accepts raw text, not Responses templates. Include JSON
+        // structure and tools in this estimate and keep a separate safety margin.
+        let input = Input {
+            instructions: &req.instructions,
+            history: &req.history,
+        };
+        let text = serde_json::to_string(&(input, &req.tools)).ok()?;
+        if text.len() > 512 * 1024 {
+            return None;
+        }
+        let bytes =
+            serde_json::to_vec(&serde_json::json!({"content":text,"parse_special":false})).ok()?;
+        let data = basalt_probe(Request::post("/tokenize"), bytes)?;
+        let tokens = data["tokens"].as_array()?;
+        (!tokens.is_empty() && tokens.iter().all(Value::is_u64)).then_some(tokens.len())
+    }
+
     fn create(&self, req: RequestSpec, cancel: Cancellation, preview: Preview) -> Result<Response> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

@@ -387,3 +387,51 @@ async fn basalt_pins_workers_and_omits_auth() {
     );
     response.unwrap();
 }
+
+#[test]
+fn basalt_uses_only_its_own_advertised_window() {
+    for (row, expected) in [
+        (json!({"id":"qwen4","context_length":32768}), Some(32768)),
+        (json!({"id":"qwen4","meta":{"n_ctx":8192}}), Some(8192)),
+        (json!({"id":"qwen4","context_length":0}), None),
+        (json!({"id":"another","context_length":32768}), None),
+    ] {
+        assert_eq!(advertised_window(&json!({"data":[row]})), expected);
+    }
+    let api = Responses::basalt();
+    *api.window.lock().unwrap() = Some((Instant::now(), 16384));
+    assert_eq!(api.local_window(), Some(16384));
+    assert_eq!(client().local_window(), None);
+    assert_eq!(client().local_tokens(&request(false)), None);
+}
+
+#[tokio::test]
+async fn basalt_only_retries_structured_context_rejections() {
+    for (status, code, overflow) in [
+        (400, "context_length_exceeded", true),
+        (413, "exceed_context_size_error", true),
+        (400, "bad_parameters", false),
+        (500, "context_length_exceeded", false),
+    ] {
+        let api = Responses::basalt();
+        let cancel = Cancellation::default();
+        let (a, b) = duplex(32768);
+        let detail = json!({"error":{"code":code,"message":"private"}}).to_string();
+        let (response, _) = tokio::join!(
+            api.exchange(
+                request(false),
+                &cancel,
+                None,
+                Duration::from_secs(2),
+                async { Ok(a) }
+            ),
+            peer(b, status, &detail, true)
+        );
+        let error = response.unwrap_err();
+        assert!(!error.to_string().contains("private"));
+        assert_eq!(
+            matches!(error, Error::Rejected("context_length_exceeded", _)),
+            overflow
+        );
+    }
+}

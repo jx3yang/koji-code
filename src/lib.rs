@@ -10,6 +10,8 @@ pub mod agent;
 pub mod api;
 pub mod credentials;
 pub mod error;
+mod local_context;
+mod local_request;
 pub mod prompts;
 pub mod session;
 pub mod shell;

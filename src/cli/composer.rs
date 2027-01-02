@@ -113,6 +113,7 @@ fn layout(editor: &Editor, w: usize, h: usize, live: bool, color: bool) -> Layou
 pub struct Surface {
     pub editor: Editor,
     pub settings: Option<String>,
+    pub context: Option<String>,
     keyboard: Option<Keyboard>,
     frame: Frame,
     preview: String,
@@ -267,7 +268,12 @@ impl Surface {
                     format!("{state}{icon} {label} · {}s", elapsed.as_secs())
                 })
             })
-            .or_else(|| self.settings.clone());
+            .or_else(|| self.settings.clone())
+            .map(|line| match (&self.context, &self.editor.notice) {
+                (Some(context), None) if working => format!("{line} · {context}"),
+                (Some(context), None) => format!("{context} · {line}"),
+                _ => line,
+            });
         if self.cached.as_ref().is_none_or(|(size, _)| *size != dims) {
             let height = h.saturating_sub(usize::from(status.is_some())).max(1);
             let draft = layout(&self.editor, w, height, working, color);
@@ -355,11 +361,13 @@ mod tests {
     fn idle_settings_yield_to_progress_and_return() {
         let mut s = Surface {
             settings: Some("model | effort:medium".into()),
+            context: Some("ctx ~100/32768".into()),
             ..Default::default()
         };
         assert!(s.compose((80, 8), false).contains("effort:medium"));
         s.progress = Some(("Thinking".into(), Instant::now()));
-        assert!(s.compose((80, 8), false).contains("Thinking"));
+        let active = s.compose((80, 8), false);
+        assert!(active.contains("Thinking") && active.contains("ctx ~100/32768"));
         s.frame.erase();
         s.clear();
         assert!(s.compose((80, 8), false).contains("effort:medium"));
